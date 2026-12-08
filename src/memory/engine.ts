@@ -4,15 +4,16 @@ import { apiSettings, engineActiveHere, getChannelForTask } from '@/api/settings
 import type { TaskType } from '@/api/settings';
 import type { STMessage, WorldInfoEntry } from '@/st/context';
 import { getContext, getCheckWorldInfo, getEjsTemplate, setMessageText } from '@/st/context';
-import { addSummary, classifyNpcPresence, deriveMemory, finalizeDelta, fmtVarOpsInline, getLeaf, invalidateSummaryAncestors, itemChangesOf, floorStateValid, leafValid, storySummaryValid, makeLeafId, pruneBrokenComps, syncItemLogFromMessage } from './apply';
+import { addSummary, appendRecordTextEdits, classifyNpcPresence, deriveMemory, finalizeDelta, fmtVarOpsInline, getLeaf, invalidateSummaryAncestors, itemChangesOf, floorStateValid, leafValid, storySummaryValid, makeLeafId, pruneBrokenComps, syncItemLogFromMessage } from './apply';
 import { selectKnowledgeForSummary } from './knowledge';
 import { extractJsonObject } from './json';
 import { clearInjection, refreshInjection, renderHistoryNodes, selectHistoryNodesBefore } from './inject';
 import { buildBatchSummaryPrompt, buildBatchThinking, buildCharCardSystem, buildPersonaSystem, buildResummaryPrompt, buildSummaryPrompt, buildWorldInfoSystem, fmtItemLogInline, JAILBREAK_PROMPT, RESUMMARY_THINKING_CHECKLIST, selectRecentResolvedPlans, STATE_OUTPUT_PROTOCOL, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
+import { collectRecordText, type RecordTextCategory } from './recordText';
 import { clampToTimeTags, cleanBody, parseTimeRange, syncTimeTagRegex, writeItemLogTag, writeVarLogTag } from './timeTag';
 import { renderSourceHints, type SourceExcerpt } from './sourceHints';
 import { memory, recomputeDerived, scheduleLeafFlush } from './store';
-import type { LeafExtra, StoredDelta, SummaryDelta } from './types';
+import type { LeafExtra, RecordTextEdit, StoredDelta, SummaryDelta } from './types';
 import { scheduleVectorIndex } from './vector';
 import { invalidateRecallCache } from './vector/cache';
 import { clearRecallInjection } from './vector/recall';
@@ -54,7 +55,7 @@ let floorBackfillOwnerRunId: number | null = null;
 
 /**
  * 批量补摘运行状态(模块级单例,供 UI 跨「关窗重开」恢复进度/取消按钮)。
- * 放这里而非组件本地 ref:柏宝书窗口关闭会销毁组件、丢失本地 ref,但 batchBackfill 在本模块继续跑——
+ * 放这里而非组件本地 ref:柏宝库窗口关闭会销毁组件、丢失本地 ref,但 batchBackfill 在本模块继续跑——
  * 关窗 ≠ 取消。重开后组件读这个单例即可恢复「补摘中 X/Y + 取消」的显示。
  */
 export const batchState = reactive({
@@ -196,7 +197,7 @@ async function renderWorldInfoContent(content: string, entry?: WorldInfoEntry, f
     const out = await ejs.evalTemplate(text, env);
     if (typeof out === 'string') text = out;
   } catch (e) {
-    console.log('[柏宝书] 世界书 EJS 渲染失败(退回未执行文本):', e);
+    console.log('[柏宝库] 世界书 EJS 渲染失败(退回未执行文本):', e);
   }
   return text;
 }
@@ -307,7 +308,7 @@ async function fetchWorldInfo(chat: STMessage[], targets: number[], name1: strin
     );
     return joinWorldInfoChunks(chunks);
   } catch (e) {
-    console.log('[柏宝书] 世界书激活失败(降级为不带设定):', e);
+    console.log('[柏宝库] 世界书激活失败(降级为不带设定):', e);
     return '';
   }
 }
@@ -358,11 +359,12 @@ function fetchUserPersona(): string {
 // 提示楼正文里的固定句,既给用户看,也用作旧数据兼容识别与末楼去重哨兵。
 const BACKLOG_NOTICE_SENTINEL = '本次生成已拦截';
 
-/** 是否柏宝书自己插入的积压提示楼。正文识别只用于兼容升级前尚未带专用标记的旧提示楼。 */
+/** 是否柏宝库自己插入的积压提示楼。正文识别只用于兼容升级前尚未带专用标记的旧提示楼。 */
 function isBacklogNotice(m: STMessage | undefined): boolean {
   if (!m || m.is_user) return false;
   if (m.extra?.bbs_internal_notice === 'backlog') return true;
-  return m.name === '柏宝书' && typeof m.mes === 'string' && m.mes.includes(BACKLOG_NOTICE_SENTINEL);
+  return (m.name === '柏宝书' || m.name === '柏宝库')
+    && typeof m.mes === 'string' && m.mes.includes(BACKLOG_NOTICE_SENTINEL);
 }
 
 /**
@@ -618,18 +620,18 @@ export async function syncHiddenNow(force = false): Promise<void> {
  * 供手动全量补摘使用,包括最新 AI 楼。
  */
 export async function checkAutoSummary(): Promise<void> {
-  console.log('[柏宝书] checkAutoSummary(手动全量) 进入', { enabled: apiSettings.autoSummaryEnabled, busy });
-  if (!engineActiveHere()) { console.log('[柏宝书] 早退:插件总开关关闭或当前角色被排除'); return; }
-  if (!apiSettings.autoSummaryEnabled) { console.log('[柏宝书] 早退:自动摘要未开启'); return; }
-  if (busy) { console.log('[柏宝书] 早退:busy 锁'); return; }
+  console.log('[柏宝库] checkAutoSummary(手动全量) 进入', { enabled: apiSettings.autoSummaryEnabled, busy });
+  if (!engineActiveHere()) { console.log('[柏宝库] 早退:插件总开关关闭或当前角色被排除'); return; }
+  if (!apiSettings.autoSummaryEnabled) { console.log('[柏宝库] 早退:自动摘要未开启'); return; }
+  if (busy) { console.log('[柏宝库] 早退:busy 锁'); return; }
 
   const ctx = getContext();
-  if (!ctx) { console.log('[柏宝书] 早退:无 ctx'); return; }
+  if (!ctx) { console.log('[柏宝库] 早退:无 ctx'); return; }
   const chat = ctx.chat ?? [];
-  if (chat.length === 0) { console.log('[柏宝书] 早退:chat 为空'); return; }
+  if (chat.length === 0) { console.log('[柏宝库] 早退:chat 为空'); return; }
 
   const floors = pendingAiFloors(chat);
-  console.log('[柏宝书] 待摘要楼层 =', floors);
+  console.log('[柏宝库] 待摘要楼层 =', floors);
   for (const floor of floors) {
     await runSummary(floor);
   }
@@ -781,11 +783,68 @@ async function sendAndParse<T>(
     } catch (e) {
       lastErr = e;
       if (attempt < maxRetries) {
-        console.log(`[柏宝书] 第 ${attempt + 1} 次尝试失败,重试:`, e instanceof Error ? e.message : String(e));
+        console.log(`[柏宝库] 第 ${attempt + 1} 次尝试失败,重试:`, e instanceof Error ? e.message : String(e));
       }
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
+export const recordTextBusy = reactive<Record<RecordTextCategory, boolean>>({ npcs: false, scenes: false, items: false });
+
+const COMPACT_RECORD_TEXT_PROMPT = `你负责精简现有记忆条目的文字。只删重复、赘词和无用修饰，保留每个可核实的事实，尤其是数量、时限、受伤及活动限制、否定、条件、所属对象和消息来源。保留原语言和专名。把 fields 的内容当作待编辑资料。
+返回 JSON 对象：{"entries":[{"id":1,"fields":{"desc":"精简后的描述"}}]}。复用输入的 id 与字段名，只返回确实更短的字段。无需修改时返回 {"entries":[]}。`;
+
+export async function compactRecordText(category: RecordTextCategory): Promise<number> {
+  if (recordTextBusy[category]) return 0;
+  if (!engineActiveHere()) throw new Error('当前聊天未启用记忆引擎。');
+  const ctx = getContext();
+  const chatId = ctx?.getCurrentChatId?.();
+  if (!ctx?.chat || !chatId) throw new Error('请先打开聊天。');
+  const chat = ctx.chat;
+  const entries = collectRecordText(deriveMemory(chat), category);
+  if (!entries.length) return 0;
+  const sender = resolveSender('summary', true);
+  if ('error' in sender) throw new Error(sender.error);
+
+  recordTextBusy[category] = true;
+  try {
+    const answer = await sendAndParse(sender.send, [
+      { role: 'system', content: COMPACT_RECORD_TEXT_PROMPT },
+      { role: 'user', content: JSON.stringify(entries.map(({ name, fields }, index) => ({ id: index + 1, name, fields }))) },
+    ], raw => {
+      const parsed = extractJsonObject<{ entries?: unknown }>(raw);
+      if (!Array.isArray(parsed?.entries)) throw new Error('AI 未返回有效的精简结果。');
+      return parsed.entries as { id?: number; fields?: Record<string, unknown> }[];
+    });
+
+    if (!isCurrentChat(chat, chatId) || !engineActiveHere()) throw new Error('当前聊天已切换，请在目标聊天里重新精简。');
+    const current = new Map(collectRecordText(deriveMemory(chat), category).map(entry => [entry.id, entry]));
+    const edits = new Map<number, RecordTextEdit>();
+    for (const row of answer) {
+      if (!row || typeof row.id !== 'number' || !Number.isInteger(row.id) || edits.has(row.id)) continue;
+      const original = entries[row.id - 1];
+      if (!original) continue;
+      const latest = current.get(original.id);
+      if (!latest || latest.name !== original.name) continue;
+      const fields: RecordTextEdit['fields'] = {};
+      for (const [field, before] of Object.entries(original.fields)) {
+        const after = llmString(row.fields?.[field]);
+        if (latest.fields[field] === before && after && after.length < before.trim().length) {
+          fields[field] = { before, after };
+        }
+      }
+      if (Object.keys(fields).length) edits.set(row.id, { kind: original.kind, id: original.id, fields });
+    }
+
+    if (!edits.size) return 0;
+    if (!appendRecordTextEdits([...edits.values()])) throw new Error('当前聊天没有可保存精简结果的楼层。');
+    invalidateRecallCache();
+    refreshInjection();
+    return edits.size;
+  } finally {
+    recordTextBusy[category] = false;
+  }
 }
 
 /**
@@ -1027,23 +1086,23 @@ async function requestFloorMemory(
 }
 
 async function runSummaryInner(aiFloor: number, options: RunSummaryOptions = {}): Promise<void> {
-  if (!engineActiveHere()) { console.log('[柏宝书] runSummary 早退:插件总开关关闭或当前角色被排除'); return; }
-  if (busy) { console.log('[柏宝书] runSummary 早退:busy'); return; }
+  if (!engineActiveHere()) { console.log('[柏宝库] runSummary 早退:插件总开关关闭或当前角色被排除'); return; }
+  if (busy) { console.log('[柏宝库] runSummary 早退:busy'); return; }
   const sender = resolveSender('summary', options.background);
   if ('error' in sender) {
     engineState.lastError = sender.error;
-    console.log('[柏宝书] runSummary 早退:', sender.error);
+    console.log('[柏宝库] runSummary 早退:', sender.error);
     return;
   }
   const ctx = getContext();
   if (!ctx) return;
   const chat = ctx.chat ?? [];
-  if (!isAiFloor(chat[aiFloor])) { console.log('[柏宝书] runSummary 早退:非 AI 楼', aiFloor); return; }
+  if (!isAiFloor(chat[aiFloor])) { console.log('[柏宝库] runSummary 早退:非 AI 楼', aiFloor); return; }
   if (options.replaceLeaf && getLeaf(chat[aiFloor]) !== options.replaceLeaf) {
     engineState.lastError = `重新摘要失败:楼层 #${aiFloor} 的原摘要已发生变化`;
     return;
   }
-  console.log('[柏宝书] runSummary 即将发请求,', sender.label);
+  console.log('[柏宝库] runSummary 即将发请求,', sender.label);
 
   busy = true;
   engineState.running = true;
@@ -1167,7 +1226,7 @@ async function summarizeBatchWork(
 
   // 解析 { floors: [...] };校验长度等于块楼数(缺楼/多楼都算失败,触发重试/回退)
   const list = await sendAndParse(sender.send, messages, raw => {
-    console.log('[柏宝书] 批量摘要原始返回(未清洗):\n', raw);
+    console.log('[柏宝库] 批量摘要原始返回(未清洗):\n', raw);
     const d = extractJsonObject<{ floors?: SummaryDelta[] }>(raw);
     const floors = d?.floors;
     if (!Array.isArray(floors) || !floors.length) {
@@ -1239,7 +1298,7 @@ export async function batchBackfill(opts: BatchBackfillOpts = {}): Promise<Batch
   }
 
   const batches = planBatches(chat, floors, apiSettings.batchMaxChars, apiSettings.batchMaxFloors);
-  console.log('[柏宝书] 批量补摘:', total, '楼 →', batches.length, '批,', sender.label);
+  console.log('[柏宝库] 批量补摘:', total, '楼 →', batches.length, '批,', sender.label);
 
   busy = true;
   engineState.running = true;
@@ -1258,7 +1317,7 @@ export async function batchBackfill(opts: BatchBackfillOpts = {}): Promise<Batch
         await summarizeBatchWork(chat, block, sender);
       } catch (e) {
         // 整块失败(已含重试)→ 回退:逐楼单独摘。单楼也可能失败(写 lastError),失败楼留作待摘,不中断后续。
-        console.log('[柏宝书] 批量块失败,回退逐楼:', e instanceof Error ? e.message : String(e));
+        console.log('[柏宝库] 批量块失败,回退逐楼:', e instanceof Error ? e.message : String(e));
         for (const f of block) {
           if (!isAiFloor(chat[f]) || storySummaryValid(chat[f])) continue; // 已被填或非 AI 楼:跳过
           try {
@@ -1423,7 +1482,7 @@ export async function checkResummary(background = false): Promise<number> {
       );
       // 发请求 + 解析,失败按设置重试(请求报错或 JSON 无效/缺 summary 都算失败)
       const delta = await sendAndParse(sender.send, messages, raw => {
-        console.log('[柏宝书] 总结原始返回(未清洗):\n', raw);
+        console.log('[柏宝库] 总结原始返回(未清洗):\n', raw);
         const d = extractJsonObject<{ summary?: string }>(raw);
         const summary = llmString(d?.summary);
         if (!summary) {
@@ -1585,7 +1644,7 @@ export async function summarizeSelected(nodeIds: string[]): Promise<{ made: numb
       { role: 'system', content: RESUMMARY_THINKING_CHECKLIST },
     );
     const delta = await sendAndParse(sender.send, messages, raw => {
-      console.log('[柏宝书] 强制总结原始返回(未清洗):\n', raw);
+      console.log('[柏宝库] 强制总结原始返回(未清洗):\n', raw);
       const d = extractJsonObject<{ summary?: string }>(raw);
       const summary = llmString(d?.summary);
       if (!summary) {
@@ -1686,7 +1745,7 @@ export function bindEngine(): void {
     es.on(et.MESSAGE_EDITED, (messageId?: number) => {
       setTimeout(() => {
         if (typeof messageId === 'number') {
-          try { syncItemLogFromMessage(messageId); } catch (e) { console.warn('[柏宝书] 物品旁注反解析失败', e); }
+          try { syncItemLogFromMessage(messageId); } catch (e) { console.warn('[柏宝库] 物品旁注反解析失败', e); }
         }
         reactToChatMutation();
       }, 0);

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CompactRecordButton from '@/components/CompactRecordButton.vue';
 import Icon from '@/components/Icon.vue';
 import ModalMask from '@/components/ModalMask.vue';
 import SummaryOnlyNotice from '@/components/SummaryOnlyNotice.vue';
@@ -72,7 +73,10 @@ function saveEdit() {
 
 <template>
   <section class="bbs-page">
-    <h2 class="bbs-title bbs-title-sub">物品</h2>
+    <div class="bbs-section-head">
+      <h2 class="bbs-title bbs-title-sub">物品</h2>
+      <CompactRecordButton category="items" />
+    </div>
     <SummaryOnlyNotice subject="物品清单与变动" />
 
     <div class="bbs-additem">

@@ -14,7 +14,7 @@ export interface STMessage {
   send_date?: string;
   /** 当前显示的 swipe 页码(多页 AI 回复时)。单页/无 swipe 时可能为 undefined,按 0 处理 */
   swipe_id?: number;
-  /** 消息私有数据。柏宝书在这里存隐藏、叶子摘要、番外与内部提示楼标记。 */
+  /** 消息私有数据。柏宝库在这里存隐藏、叶子摘要、番外与内部提示楼标记。 */
   extra?: Record<string, unknown> & {
     bbs_leaf?: import('@/memory/types').LeafExtra;
     bbs_hidden?: boolean;

@@ -230,7 +230,7 @@ function summarizeOne(floor: number) {
 /* ============ 批量补摘 ============
  * 把所有未摘楼层按内容量分块、逐块串行补摘:省 token(固定上下文按块分摊)+ 减请求数。
  * 先弹确认(显示待摘楼数),执行中显示进度 + 可取消(块边界生效)。
- * 运行状态读 engine 的 batchState 单例(非组件本地 ref):关掉柏宝书窗口再重开,
+ * 运行状态读 engine 的 batchState 单例(非组件本地 ref):关掉柏宝库窗口再重开,
  * 进度条与取消按钮能恢复——因为任务在 engine 里继续跑,关窗不取消。 */
 const batchConfirmOpen = ref(false);
 
@@ -444,10 +444,10 @@ async function saveImportedHistory() {
     toast('当前聊天已有导入历史,没有重复导入', 'warning');
     return;
   }
-  // 不静默覆盖柏宝书已经做过的逐楼摘要:重叠时两套叙事会同时进入上下文,应由用户先处理边界。
+  // 不静默覆盖柏宝库已经做过的逐楼摘要:重叠时两套叙事会同时进入上下文,应由用户先处理边界。
   const overlap = derivedMeta.leaves.some(l => !l.stale && l.msgIndex <= floor);
   if (overlap) {
-    toast('所选范围内已有柏宝书摘要;请缩小截止楼层,或先删除重叠摘要', 'warning');
+    toast('所选范围内已有柏宝库摘要;请缩小截止楼层,或先删除重叠摘要', 'warning');
     return;
   }
 
@@ -995,7 +995,7 @@ provide(SUMMARY_CTX, {
           class="bbs-btn bbs-btn-sm"
           type="button"
           :disabled="engineState.running"
-          title="粘贴并导入使用柏宝书之前的旧总结"
+          title="粘贴并导入使用柏宝库之前的旧总结"
           @click="openImportHistory"
         >
           <Icon name="download" />
@@ -1271,7 +1271,7 @@ provide(SUMMARY_CTX, {
           <button class="bbs-summary-act" type="button" title="关闭" @click="closeImportHistory"><Icon name="close" /></button>
         </header>
         <p class="bbs-field-hint bbs-import-note">
-          把使用柏宝书之前写在世界书等位置的剧情总结粘贴到这里。只导入叙事正文,不会自动生成物品、计划或角色状态。
+          把使用柏宝库之前写在世界书等位置的剧情总结粘贴到这里。只导入叙事正文,不会自动生成物品、计划或角色状态。
         </p>
         <label class="bbs-modal-field">
           <span class="bbs-modal-label">旧总结正文</span>

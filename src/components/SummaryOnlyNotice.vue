@@ -10,7 +10,7 @@ defineProps<{ subject: string }>();
     <span class="bbs-summary-only-icon"><Icon name="eye-off" /></span>
     <div class="bbs-summary-only-copy">
       <strong>仅记录，不发送给主对话 AI</strong>
-      <p>副 API 仍会分析并更新{{ subject }}，用于生成摘要和维护柏宝书账本；这些数据不会作为当前状态注入。</p>
+      <p>副 API 仍会分析并更新{{ subject }}，用于生成摘要和维护柏宝库账本；这些数据不会作为当前状态注入。</p>
     </div>
   </aside>
 </template>

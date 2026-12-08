@@ -534,19 +534,19 @@ export function ensureHideRegexRegistered(): void {
     {
       ...common,
       id: HIDE_TIME_SCRIPT_ID,
-      scriptName: '柏宝书 · 隐藏时间标签',
+      scriptName: '柏宝库 · 隐藏时间标签',
       findRegex: hideTimeFindRegex(),
     },
     {
       ...common,
       id: HIDE_ITEMS_SCRIPT_ID,
-      scriptName: '柏宝书 · 隐藏物品标签',
+      scriptName: '柏宝库 · 隐藏物品标签',
       findRegex: hideItemsFindRegex(),
     },
     {
       ...common,
       id: HIDE_VARS_SCRIPT_ID,
-      scriptName: '柏宝书 · 隐藏变量标签',
+      scriptName: '柏宝库 · 隐藏变量标签',
       findRegex: hideVarsFindRegex(),
     },
   ];

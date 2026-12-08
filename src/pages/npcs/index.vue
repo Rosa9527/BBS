@@ -2,6 +2,7 @@
 import { apiSettings } from '@/api/settings';
 import Icon from '@/components/Icon.vue';
 import BbsSelect from '@/components/BbsSelect.vue';
+import CompactRecordButton from '@/components/CompactRecordButton.vue';
 import { fmtLifeDetail, lifeDetailSubject } from '@/memory/lifeDetails';
 import { NPC_AFFINITY_FIELDS, affinityLevelFromInput, fmtNpcAffinity } from '@/memory/npcRelations';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
@@ -396,15 +397,18 @@ function deleteKnow(k: MemKnowledge) {
   <section class="bbs-page">
     <div class="bbs-section-head">
       <h2 class="bbs-title bbs-title-sub">角色</h2>
-      <button
-        class="bbs-add-mini"
-        type="button"
-        :disabled="!hasLeaf"
-        :title="hasLeaf ? '手动添加角色' : '请先整理一条楼层记录'"
-        @click="openComposer"
-      >
-        <Icon name="plus" />
-      </button>
+      <div class="bbs-section-actions">
+        <CompactRecordButton category="npcs" />
+        <button
+          class="bbs-add-mini"
+          type="button"
+          :disabled="!hasLeaf"
+          :title="hasLeaf ? '手动添加角色' : '请先整理一条楼层记录'"
+          @click="openComposer"
+        >
+          <Icon name="plus" />
+        </button>
+      </div>
     </div>
     <SummaryOnlyNotice subject="主角档案、NPC 名册与角色状态" />
 
@@ -426,7 +430,7 @@ function deleteKnow(k: MemKnowledge) {
           <h2 class="bbs-life-title" title="置顶条常驻发送;时效/长期条按相关性浮现;沉降条仅关键词触发">生活小档案</h2>
           <span v-if="lifeFoldable" class="bbs-fold-count">{{ memory.lifeDetails.length }}</span>
         </button>
-        <span v-if="apiSettings.summaryOnlyMode" class="bbs-npc-grouphint is-local-only">仅供柏宝书记录,不发送给主对话 AI</span>
+        <span v-if="apiSettings.summaryOnlyMode" class="bbs-npc-grouphint is-local-only">仅供柏宝库记录,不发送给主对话 AI</span>
         <button
           class="bbs-add-mini"
           type="button"
@@ -481,7 +485,7 @@ function deleteKnow(k: MemKnowledge) {
       <div class="bbs-npc-grouphead">
         <span class="bbs-npc-grouptag is-protagonist"><Icon name="characters" />主角</span>
         <span class="bbs-npc-grouphint" :class="{ 'is-local-only': apiSettings.summaryOnlyMode }">
-          {{ apiSettings.summaryOnlyMode ? '仅供柏宝书记录，不发送给主对话 AI' : '始终完整发送,与 NPC 名册分开记录' }}
+          {{ apiSettings.summaryOnlyMode ? '仅供柏宝库记录，不发送给主对话 AI' : '始终完整发送,与 NPC 名册分开记录' }}
         </span>
       </div>
       <article class="bbs-npc bbs-protagonist">
@@ -573,7 +577,7 @@ function deleteKnow(k: MemKnowledge) {
                   <button
                     class="bbs-item-act bbs-npc-star"
                     type="button"
-                    :title="apiSettings.summaryOnlyMode ? '标记为主要角色(仅调整柏宝书内的角色分组)' : '标记为主要角色(始终全量发送、追踪状态)'"
+                    :title="apiSettings.summaryOnlyMode ? '标记为主要角色(仅调整柏宝库内的角色分组)' : '标记为主要角色(始终全量发送、追踪状态)'"
                     @click="toggleImportant(n)"
                   >
                     <Icon name="star" />
@@ -631,7 +635,7 @@ function deleteKnow(k: MemKnowledge) {
                   <button
                     class="bbs-item-act bbs-npc-star"
                     type="button"
-                    :title="apiSettings.summaryOnlyMode ? '标记为主要角色(仅调整柏宝书内的角色分组)' : '标记为主要角色(始终全量发送、追踪状态)'"
+                    :title="apiSettings.summaryOnlyMode ? '标记为主要角色(仅调整柏宝库内的角色分组)' : '标记为主要角色(始终全量发送、追踪状态)'"
                     @click="toggleImportant(n)"
                   >
                     <Icon name="star" />
@@ -681,7 +685,7 @@ function deleteKnow(k: MemKnowledge) {
                   <button
                     class="bbs-item-act bbs-npc-star"
                     type="button"
-                    :title="apiSettings.summaryOnlyMode ? '标记为主要角色(仅调整柏宝书内的角色分组)' : '标记为主要角色(始终全量发送、追踪状态)'"
+                    :title="apiSettings.summaryOnlyMode ? '标记为主要角色(仅调整柏宝库内的角色分组)' : '标记为主要角色(始终全量发送、追踪状态)'"
                     @click="toggleImportant(n)"
                   >
                     <Icon name="star" />
@@ -850,7 +854,7 @@ function deleteKnow(k: MemKnowledge) {
         <label class="bbs-modal-field bbs-modal-check">
           <input v-model="draft.important" type="checkbox" class="bbs-checkbox" />
           <span class="bbs-modal-label">
-            {{ apiSettings.summaryOnlyMode ? '主要角色(核心主演,仅在柏宝书内重点追踪状态)' : '主要角色(核心主演,始终全量发送、重点追踪状态)' }}
+            {{ apiSettings.summaryOnlyMode ? '主要角色(核心主演,仅在柏宝库内重点追踪状态)' : '主要角色(核心主演,始终全量发送、重点追踪状态)' }}
           </span>
         </label>
         <label class="bbs-modal-field bbs-modal-check">
@@ -926,7 +930,7 @@ function deleteKnow(k: MemKnowledge) {
         <label class="bbs-modal-field bbs-modal-check">
           <input v-model="editing.important" type="checkbox" class="bbs-checkbox" />
           <span class="bbs-modal-label">
-            {{ apiSettings.summaryOnlyMode ? '主要角色(核心主演,仅在柏宝书内重点追踪状态)' : '主要角色(核心主演,始终全量发送、重点追踪状态)' }}
+            {{ apiSettings.summaryOnlyMode ? '主要角色(核心主演,仅在柏宝库内重点追踪状态)' : '主要角色(核心主演,始终全量发送、重点追踪状态)' }}
           </span>
         </label>
         <label class="bbs-modal-field bbs-modal-check">

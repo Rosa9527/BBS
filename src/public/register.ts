@@ -70,7 +70,7 @@ function emitNotice(type: PublicChangeNotice['type']): void {
     try {
       listener(clonePublic(detail));
     } catch (error) {
-      console.warn('[柏宝书] 公共 API 订阅回调异常', error);
+      console.warn('[柏宝库] 公共 API 订阅回调异常', error);
     }
   }
   const eventName = type === 'ready' ? PUBLIC_READY_EVENT : PUBLIC_CHANGED_EVENT;
@@ -285,7 +285,7 @@ async function registerSlashCommand(): Promise<boolean> {
         }),
       ],
       helpString: `
-        <div>读取柏宝书的只读记忆数据，并把结果传入 STscript 管道。</div>
+        <div>读取柏宝库的只读记忆数据，并把结果传入 STscript 管道。</div>
         <div><code>/bbs-get resource=var path="关系.爱丽丝.好感度" floor=42 at=after format=raw</code></div>
         <div><code>/bbs-get resource=context floor=42 format=json</code></div>
       `,
@@ -293,7 +293,7 @@ async function registerSlashCommand(): Promise<boolean> {
     }));
     return true;
   } catch (error) {
-    console.warn('[柏宝书] /bbs-get 注册失败', error);
+    console.warn('[柏宝库] /bbs-get 注册失败', error);
     return false;
   }
 }
@@ -302,7 +302,7 @@ function macroSafe(read: () => unknown): string {
   try {
     return scalarText(read());
   } catch (error) {
-    console.warn('[柏宝书] 公共宏读取失败', error);
+    console.warn('[柏宝库] 公共宏读取失败', error);
     return '';
   }
 }
@@ -348,18 +348,18 @@ async function registerMacros(): Promise<{ macros: boolean; parameterized: boole
       const definitions: Array<[string, Record<string, unknown>]> = [
         ['bbsVars', {
           category: categoryVariable,
-          description: '返回柏宝书当前自定义变量 JSON。',
+          description: '返回柏宝库当前自定义变量 JSON。',
           handler: () => macroSafe(() => getSnapshot().vars),
         }],
         ['bbsState', {
           category: categoryChat,
-          description: '返回柏宝书当前时间与地点状态 JSON。',
+          description: '返回柏宝库当前时间与地点状态 JSON。',
           handler: () => macroSafe(() => getSnapshot().state),
         }],
         ['bbsSnapshot', {
           category: categoryChat,
           unnamedArgs: [optionalFloor, optionalAt],
-          description: '返回柏宝书当前或指定楼层的完整状态快照 JSON。',
+          description: '返回柏宝库当前或指定楼层的完整状态快照 JSON。',
           exampleUsage: ['{{bbsSnapshot}}', '{{bbsSnapshot::42::after}}'],
           handler: ({ unnamedArgs: [floor, at] }: { unnamedArgs: string[] }) =>
             macroSafe(() => macroSnapshot(floor, at)),
@@ -373,7 +373,7 @@ async function registerMacros(): Promise<{ macros: boolean; parameterized: boole
             sampleValue: '42',
             description: '仅返回 mesid 小于该值的历史剧情。',
           }],
-          description: '返回柏宝书带相对时间的压缩历史剧情文本。',
+          description: '返回柏宝库带相对时间的压缩历史剧情文本。',
           exampleUsage: ['{{bbsHistory}}', '{{bbsHistory::42}}'],
           handler: ({ unnamedArgs: [before] }: { unnamedArgs: string[] }) =>
             macroSafe(() => getHistory({ before: numericArg(before, 'before') }).relativeText),
@@ -392,7 +392,7 @@ async function registerMacros(): Promise<{ macros: boolean; parameterized: boole
             sampleValue: '关系.爱丽丝.好感度',
             description: '点号和数组下标变量路径。',
           }, optionalFloor, optionalAt],
-          description: '返回柏宝书指定路径的变量值。',
+          description: '返回柏宝库指定路径的变量值。',
           exampleUsage: ['{{bbsVar::关系.爱丽丝.好感度}}', '{{bbsVar::队伍[0].hp::42::after}}'],
           handler: ({ unnamedArgs: [path, floor, at] }: { unnamedArgs: string[] }) =>
             macroSafe(() => getVar(path, {
@@ -428,10 +428,10 @@ async function registerMacros(): Promise<{ macros: boolean; parameterized: boole
       };
     };
     const stableMacros: Array<[string, () => string, string]> = [
-      ['bbsVars', () => macroSafe(() => getSnapshot().vars), '返回柏宝书当前自定义变量 JSON。'],
-      ['bbsState', () => macroSafe(() => getSnapshot().state), '返回柏宝书当前状态 JSON。'],
-      ['bbsSnapshot', () => macroSafe(() => getSnapshot()), '返回柏宝书当前完整状态快照 JSON。'],
-      ['bbsHistory', () => macroSafe(() => getHistory().relativeText), '返回柏宝书带相对时间的压缩历史剧情文本。'],
+      ['bbsVars', () => macroSafe(() => getSnapshot().vars), '返回柏宝库当前自定义变量 JSON。'],
+      ['bbsState', () => macroSafe(() => getSnapshot().state), '返回柏宝库当前状态 JSON。'],
+      ['bbsSnapshot', () => macroSafe(() => getSnapshot()), '返回柏宝库当前完整状态快照 JSON。'],
+      ['bbsHistory', () => macroSafe(() => getHistory().relativeText), '返回柏宝库带相对时间的压缩历史剧情文本。'],
       ['bbsInjectedHistory', () => macroSafe(() => getInjectedHistory().relativeText), '返回与正常记忆注入相同、已跳过滑动窗口的历史剧情文本。'],
     ];
     for (const [name, handler, description] of stableMacros) {
@@ -439,7 +439,7 @@ async function registerMacros(): Promise<{ macros: boolean; parameterized: boole
     }
     return { macros: true, parameterized: false };
   } catch (error) {
-    console.warn('[柏宝书] 公共宏注册失败', error);
+    console.warn('[柏宝库] 公共宏注册失败', error);
     return { macros: false, parameterized: false };
   }
 }
@@ -469,5 +469,5 @@ export async function registerPublicInterface(): Promise<void> {
 
   ready = true;
   emitNotice('ready');
-  console.log('[柏宝书] 公共只读接口已就绪', clonePublic(capabilities));
+  console.log('[柏宝库] 公共只读接口已就绪', clonePublic(capabilities));
 }

@@ -165,6 +165,12 @@
   gap: 12px;
 }
 
+.bbs-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* 标题旁的小「+」:无框、muted,平时低调,hover 才浮现强调色 */
 .bbs-add-mini {
   flex: 0 0 auto;

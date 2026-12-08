@@ -4,9 +4,9 @@ import * as settings from '@/api/settings';
 import * as context from '@/st/context';
 import type { STContext, STMessage } from '@/st/context';
 import { effectScope } from 'vue';
-import { batchBackfill, bindEngine, checkResummary, currentSummaryPromise, engineState, organizeFloor, planBatches, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
+import { batchBackfill, bindEngine, checkResummary, compactRecordText, currentSummaryPromise, engineState, isRealAiReply, organizeFloor, planBatches, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
 import { selectInjectionNodes } from './inject';
-import { deleteLeafAt } from './apply';
+import { appendOpToLatestLeaf, deleteLeafAt, deriveMemory } from './apply';
 import { buildBatchThinking, buildResummaryPrompt, RESUMMARY_THINKING_CHECKLIST, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
 
 /** 新提示词的成文顺序段落标记(替代旧 RULE_SUMMARY_COMPOSITION 常量)。 */
@@ -30,6 +30,11 @@ const leaf = (): LeafExtra => ({
   createdAt: 0,
   swipe: 0,
   v: 1,
+});
+
+it.each(['柏宝书', '柏宝库'])('ignores internal notices posted under %s while preserving ordinary replies', name => {
+  expect(isRealAiReply(message(false, { name, mes: `【${name}】本次生成已拦截` }))).toBe(false);
+  expect(isRealAiReply(message(false, { name }))).toBe(true);
 });
 
 const summary = {
@@ -65,6 +70,81 @@ function useChat(chat: STMessage[]) {
     getCurrentChatId: () => 'opening-regression',
   } as STContext);
 }
+
+describe('AI compaction of existing records', () => {
+  it('sends only the selected category and preserves item quantities, storage and the inventory log', async () => {
+    const item = { name: '钥匙', desc: '这是一把用来打开北门的铜钥匙。', qty: 2, carried: false, location: '库房' };
+    const source = { ...leaf(), delta: {
+      items: { add: [item] },
+      npcs: { add: [{ name: '守卫', title: '负责守卫北门的人。' }] },
+    } };
+    const chat = [message(false, { extra: { bbs_leaf: source } })];
+    useChat(chat);
+    const prior = deriveMemory(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockResolvedValue(JSON.stringify({ entries: [
+      { id: 1, fields: { desc: '北门铜钥匙', name: '改名', qty: 9, location: '广场' } },
+      { id: 2, fields: { desc: '陌生条目' } },
+    ] }));
+
+    expect(await compactRecordText('items')).toBe(1);
+
+    const outbound = request.mock.calls[0][0].find(m => m.role === 'user')!.content;
+    expect(JSON.parse(outbound)).toEqual([{ id: 1, name: '钥匙', fields: { desc: item.desc } }]);
+    const after = deriveMemory(chat);
+    expect(after.items).toEqual([{ ...prior.items[0], desc: '北门铜钥匙' }]);
+    expect(after.itemLog).toEqual(prior.itemLog);
+    expect(after.npcs).toEqual(prior.npcs);
+    expect(chat[0].extra?.bbs_leaf?.delta).toEqual(source.delta);
+  });
+
+  it('compacts character and scene text without changing identities, ages or the scene tree', async () => {
+    const chat = [message(false, { extra: { bbs_leaf: { ...leaf(), delta: {
+      protagonist: { identity: '这座城的巡夜人。', age: '25' },
+      npcs: { add: [{ name: '小周', desc: '头发呈黑色，并且戴有一副眼镜。', follow: true }] },
+      scenes: { add: [{ path: ['王城', '北门'], desc: '这扇门用来防御王城北面的袭击。' }] },
+    } } } })];
+    useChat(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockResolvedValueOnce(JSON.stringify({ entries: [
+      { id: 1, fields: { identity: '巡夜人', age: '18' } },
+      { id: 2, fields: { desc: '黑发戴眼镜', follow: 'false' } },
+    ] })).mockResolvedValueOnce(JSON.stringify({ entries: [
+      { id: 1, fields: { desc: '防守王城北面', path: ['外城'] } },
+    ] }));
+
+    expect(await compactRecordText('npcs')).toBe(2);
+    expect(await compactRecordText('scenes')).toBe(1);
+
+    const state = deriveMemory(chat);
+    expect(state.protagonist).toMatchObject({ identity: '巡夜人', age: '25' });
+    expect(state.npcs[0]).toMatchObject({ name: '小周', desc: '黑发戴眼镜', follow: true });
+    expect(state.scenes.find(scene => scene.name === '北门')).toMatchObject({ path: ['王城', '北门'], desc: '防守王城北面' });
+  });
+
+  it('keeps a description edited while the request was running', async () => {
+    const chat = [message(false, { extra: { bbs_leaf: { ...leaf(), delta: { items: { add: [
+      { name: '钥匙', desc: '一把可以打开北门的钥匙。' },
+      { name: '提灯', desc: '一盏还可以连续照明三小时的提灯。' },
+    ] } } } } })];
+    useChat(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    const response = Promise.withResolvers<string>();
+    request.mockReturnValue(response.promise);
+
+    const pending = compactRecordText('items');
+    expect(await compactRecordText('items')).toBe(0);
+    appendOpToLatestLeaf({ items: { update: [{ name: '钥匙', desc: '南门钥匙' }] } });
+    response.resolve(JSON.stringify({ entries: [
+      { id: 1, fields: { desc: '北门钥匙' } },
+      { id: 2, fields: { desc: '可照明三小时' } },
+    ] }));
+
+    expect(await pending).toBe(1);
+    expect(request).toHaveBeenCalledOnce();
+    expect(deriveMemory(chat).items.map(item => item.desc)).toEqual(['南门钥匙', '可照明三小时']);
+  });
+});
 
 describe('background summaries outside the retention window', () => {
   const originalKeep = settings.apiSettings.keepRecent;

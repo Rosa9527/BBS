@@ -40,7 +40,7 @@ const HOST_ID = 'bbs-app-host';
       await runVectorRecall();
     }
   } catch (e) {
-    console.error('[柏宝书] 生成拦截器异常(放行本次生成)', e);
+    console.error('[柏宝库] 生成拦截器异常(放行本次生成)', e);
   }
 };
 
@@ -126,7 +126,7 @@ $(() => {
 function bindMemoryWhenReady(attempt = 0) {
   if (window.SillyTavern?.getContext) {
     try {
-      console.log('[柏宝书] 启动链开始绑定(getContext 就绪)');
+      console.log('[柏宝库] 启动链开始绑定(getContext 就绪)');
       // 设置先 hydrate:从 extension_settings 载入(或从旧 localStorage 迁移),之后才跨设备同步
       hydrateSettings();
       bindChatLifecycle();
@@ -141,9 +141,9 @@ function bindMemoryWhenReady(attempt = 0) {
       bindFloorPanel();
       // 后台检测更新(实时比对本地/远端 manifest 版本;失败静默,不阻断启动)
       void checkForUpdate();
-      console.log('[柏宝书] 启动链绑定完成');
+      console.log('[柏宝库] 启动链绑定完成');
     } catch (e) {
-      console.error('[柏宝书] 记忆系统绑定失败', e);
+      console.error('[柏宝库] 记忆系统绑定失败', e);
     }
     return;
   }

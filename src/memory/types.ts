@@ -1,5 +1,5 @@
 /**
- * 柏宝书记忆数据模型 —— 混合架构:叶子在消息上,压缩节点在森林
+ * 柏宝库记忆数据模型 —— 混合架构:叶子在消息上,压缩节点在森林
  *
  * 存储位置:
  *  - **叶子摘要**:存在 chat 消息对象的 extra.bbs_leaf 上(LeafExtra)。随消息/swipe
@@ -308,6 +308,8 @@ export interface LeafExtra {
   /** 各任务独立完成。缺省表示旧版的一体化叶子。 */
   summaryReady?: boolean;
   stateReady?: boolean;
+  /** 用户触发的文本精简。保留原始记录，重放时仅替换仍与原文一致的字段。 */
+  recordTextEdits?: RecordTextEdit[];
   /** 结构化增量 */
   delta: StoredDelta;
   /** 故事内起始时间(来自正文 <bbs_start> 标签;无标签时由 AI 补) */
@@ -336,6 +338,14 @@ export interface LeafExtra {
   seed?: boolean;
   /** 叶子结构版本 */
   v: 1;
+}
+
+export type RecordTextKind = 'items' | 'scenes' | 'npcs' | 'protagonist';
+
+export interface RecordTextEdit {
+  kind: RecordTextKind;
+  id: string;
+  fields: Record<string, { before: string; after: string }>;
 }
 
 /**

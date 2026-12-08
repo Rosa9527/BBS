@@ -135,11 +135,11 @@ export interface UiPrefs {
   navTapClose: boolean;
   /** 在 ST 顶栏注入一个快速打开按钮(魔杖菜单入口照旧保留)。默认关。 */
   showTopBar: boolean;
-  /** 在聊天框上方注入「快速回复」式按钮,点击打开柏宝书。默认关。 */
+  /** 在聊天框上方注入「快速回复」式按钮,点击打开柏宝库。默认关。 */
   showQuickReply: boolean;
   /** 在每条 AI 楼层内注入摘要锚点(查看该楼摘要数据 + 标记番外)。默认关。 */
   showFloorPanel: boolean;
-  /** 屏幕边缘悬浮球,点击打开柏宝书。默认关。 */
+  /** 屏幕边缘悬浮球,点击打开柏宝库。默认关。 */
   showOrb: boolean;
   /** 悬浮球自定义图标:ST 服务器图片路径(saveBase64AsFile 返回的短串);空=用默认书签图标。跨设备同步。 */
   orbImage: string;

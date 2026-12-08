@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import Icon from '@/components/Icon.vue';
 import BbsSelect from '@/components/BbsSelect.vue';
+import CompactRecordButton from '@/components/CompactRecordButton.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ModalMask from '@/components/ModalMask.vue';
 import SummaryOnlyNotice from '@/components/SummaryOnlyNotice.vue';
@@ -312,15 +313,18 @@ function confirmTravel() {
   <section class="bbs-page">
     <div class="bbs-section-head">
       <h2 class="bbs-title bbs-title-sub">场景</h2>
-      <button
-        class="bbs-add-mini"
-        type="button"
-        :disabled="!hasLeaf"
-        :title="hasLeaf ? '手动添加地点' : '请先整理一条楼层记录'"
-        @click="openComposer"
-      >
-        <Icon name="plus" />
-      </button>
+      <div class="bbs-section-actions">
+        <CompactRecordButton category="scenes" />
+        <button
+          class="bbs-add-mini"
+          type="button"
+          :disabled="!hasLeaf"
+          :title="hasLeaf ? '手动添加地点' : '请先整理一条楼层记录'"
+          @click="openComposer"
+        >
+          <Icon name="plus" />
+        </button>
+      </div>
     </div>
     <SummaryOnlyNotice subject="地点、场景层级与当前位置" />
 

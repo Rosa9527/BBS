@@ -305,7 +305,7 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
     // 实算成功才落缓存(失败/降级路径不缓存,下次重试)。存调试快照供命中时还原面板。
     if (cacheKey) saveRecallCache({ key: cacheKey, text, debug: snapshotRecallDebug() });
   } catch (e) {
-    console.warn('[柏宝书向量] 召回失败(降级为不召回):', e);
+    console.warn('[柏宝库向量] 召回失败(降级为不召回):', e);
     setRecallStatus(`失败:${e instanceof Error ? e.message : String(e)}`);
     clearRecallInjection();
   } finally {

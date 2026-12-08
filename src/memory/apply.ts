@@ -9,6 +9,7 @@ import { memory, recomputeDerived, saveMemory, scheduleLeafFlush } from './store
 import { readItemsTagText, writeItemLogTag, writeVarLogTag } from './timeTag';
 import { scheduleVectorIndex } from './vector';
 import { invalidateRecallCache } from './vector/cache';
+import { applyRecordTextEdits } from './recordText';
 import { applyConditionPatch, hasConditionPatchContent, stripConditionFragmentIds } from './conditionPatch';
 import { createEmptyMemory } from './types';
 import type { BaibaiMemory, ConditionPatch, ConditionPatchOp, ItemDelta, ItemLogEntry, JsonValue, LeafExtra, LifeDetailAdd, LifeDetailUpdate, MemLifeDetail, MemNpc, MemPlan, MemScene, MemSummary, NpcAffinity, NpcDelta, NpcPresence, PlanResolveItem, PlanUpdateItem, ProtagonistDelta, SceneDelta, SceneFocus, SceneOp, SceneReparent, StoredDelta, SummaryDelta, VarOp, VarTemplate, VarTier } from './types';
@@ -1560,6 +1561,7 @@ export function deriveMemory(
     // 日志用「故事内时间」:结束时间优先(本段最后时刻),缺则起始,再缺旧 timeLabel,最后空串
     const time = optText(leaf.timeEnd) || optText(leaf.timeStart) || optText(leaf.timeLabel) || '';
     applyStoredDeltaTo(mem, leaf.delta, { id: leaf.id, createdAt: leaf.createdAt, time });
+    if (Array.isArray(leaf.recordTextEdits)) applyRecordTextEdits(mem, leaf.recordTextEdits);
   }
   // 只留最近若干条变动(注入/喂模型够用即可,省 token)
   if (mem.itemLog.length > ITEM_LOG_KEEP) mem.itemLog = mem.itemLog.slice(-ITEM_LOG_KEEP);
@@ -1874,6 +1876,21 @@ export function latestLeaf(): { index: number; leaf: LeafExtra } | null {
     if (leafValid(chat[i])) return { index: i, leaf: getLeaf(chat[i])! };
   }
   return null;
+}
+
+export function appendRecordTextEdits(edits: NonNullable<LeafExtra['recordTextEdits']>): boolean {
+  const chat = getContext()?.chat ?? [];
+  const message = chat.findLast(m => !m?.extra?.bbs_omit && floorStateValid(m));
+  const leaf = getLeaf(message);
+  if (!message || !leaf || !edits.length) return false;
+  const previous = Array.isArray(leaf.recordTextEdits) ? leaf.recordTextEdits : [];
+  message.extra = {
+    ...message.extra,
+    bbs_leaf: { ...leaf, recordTextEdits: [...previous, ...edits] },
+  };
+  recomputeDerived();
+  scheduleLeafFlush();
+  return true;
 }
 
 /**

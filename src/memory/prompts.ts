@@ -714,7 +714,7 @@ function currentVerbosity(): VerbosityProfile {
  * 自定义摘要模板不会自动继承内置模板新增的字段,故单独发送最小兼容协议。
  * 这样老用户无需手动重置模板,也能开始产出 protagonist 增量。
  */
-const PROTAGONIST_PROTOCOL_SUPPLEMENT = `【柏宝书主角档案兼容协议】
+const PROTAGONIST_PROTOCOL_SUPPLEMENT = `【柏宝库主角档案兼容协议】
 无论自定义模板是否提到本协议,最终 JSON 根对象都允许按需包含 protagonist:
 {
   "protagonist": {
@@ -734,11 +734,11 @@ ${RULE_PROTAGONIST}`;
  * v0.17 默认模板教的是已停用的伤情片段补丁:照它写,补丁会被清洗丢掉,已有伤情的主角/NPC 就再也更新不了。
  * 它的主角规则除伤情写法外与现行一致,只纠正这一处即可,不必整段重发主角规则。
  */
-const CONDITION_PATCH_RETIRED_SUPPLEMENT = `【柏宝书伤情写法更正】
+const CONDITION_PATCH_RETIRED_SUPPLEMENT = `【柏宝库伤情写法更正】
 自定义模板中的 conditionPatch(伤情片段补丁)与【伤情局部更新协议】已停用,系统不再读取,也不再提供伤情编号。主角与 NPC 的 condition 一律整段覆盖:有变化时写变化后的完整状态,尚未解除的旧伤照抄,确已完全恢复写空字符串;没有变化就省略。模板里“有旧伤情时改用 conditionPatch”“已有非空伤情则省略此字段”“不整段覆盖”之类的说法,以本更正为准。`;
 
 /** 自定义摘要可能没用 {{time_field}}/{{time_rule}},无标签楼仍须强制产出锚点字段。 */
-const TIME_ANCHOR_PROTOCOL_SUPPLEMENT = `【柏宝书时间锚点兼容协议】
+const TIME_ANCHOR_PROTOCOL_SUPPLEMENT = `【柏宝库时间锚点兼容协议】
 本轮正文没有可读取的时间标签。无论自定义模板是否提到时间,最终 JSON 根对象都必须包含:
 {
   "timeStart": "本段开始时的完整故事内时间",
@@ -749,7 +749,7 @@ const TIME_ANCHOR_PROTOCOL_SUPPLEMENT = `【柏宝书时间锚点兼容协议】
 ${RULE_COMPLETE_TIME_ANCHOR}`;
 
 /** 自定义摘要可能没提局势卡;补充 sceneFocus 字段协议(可选字段,不破坏旧模板)。 */
-const SCENE_FOCUS_PROTOCOL_SUPPLEMENT = `【柏宝书互动局势卡兼容协议】
+const SCENE_FOCUS_PROTOCOL_SUPPLEMENT = `【柏宝库互动局势卡兼容协议】
 最终 JSON 根对象可增加一个可选字段(没有实质变化就不要输出它):
 {
   "sceneFocus": { "situation": "当前局面一句话(日常写氛围,剧情写处境;口述带来源)", "participants": ["在场参与者名"], "tension": "互动张力(可选,高门槛)", "pendingBeat": "正文明确预告的即将发生之事(可选,禁预测,不重复 situation)" }
@@ -759,7 +759,7 @@ const SCENE_FOCUS_PROTOCOL_SUPPLEMENT = `【柏宝书互动局势卡兼容协议
 ${RULE_SCENE_FOCUS}`;
 
 /** 自定义摘要可能没提生活小档案;补充 lifeDetails 字段协议(可选字段,不破坏旧模板)。 */
-const LIFE_DETAILS_PROTOCOL_SUPPLEMENT = `【柏宝书生活小档案兼容协议】
+const LIFE_DETAILS_PROTOCOL_SUPPLEMENT = `【柏宝库生活小档案兼容协议】
 本协议更新旧模板的“仅主角”限制:现支持主角及主要角色,必须明确人物归属,其他事实准入门槛不变。
 最终 JSON 根对象可增加一个可选字段(没有可记的就不要输出它):
 {
@@ -903,7 +903,7 @@ const KNOWLEDGE_FIELD_TMPL = `,
   }`;
 
 /** 自定义摘要模板不认识了解清单;功能开启时补字段协议(可选字段,不破坏旧模板)。 */
-const KNOWLEDGE_PROTOCOL_SUPPLEMENT = `【柏宝书了解清单兼容协议】
+const KNOWLEDGE_PROTOCOL_SUPPLEMENT = `【柏宝库了解清单兼容协议】
 最终 JSON 根对象可增加一个可选字段(没有可记的就不要输出它):
 {
 ${KNOWLEDGE_FIELD_TMPL.replace(/^,\n/, '')}

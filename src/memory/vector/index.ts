@@ -174,7 +174,7 @@ export async function syncVectorIndex(signal?: AbortSignal): Promise<VectorSyncR
         // 索引运行期间又发生编辑时，再扫一轮，避免 single-flight 吞掉新变化。
       } while (passRevision !== mutationRevision);
     } catch (e) {
-      console.warn('[柏宝书向量] 索引同步失败(不影响摘要):', e);
+      console.warn('[柏宝库向量] 索引同步失败(不影响摘要):', e);
     }
     return total;
   };

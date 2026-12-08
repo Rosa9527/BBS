@@ -198,7 +198,7 @@ describe('了解清单:提示词与注入', () => {
   it('自定义模板:开时补兼容协议与清单材料,关时不补', () => {
     settings.apiSettings.prompts.summary = 'CUSTOM {{content}}';
     const on = buildSummaryPrompt({ ...args, knowledge: shown });
-    expect(on.system).toContain('【柏宝书了解清单兼容协议】');
+    expect(on.system).toContain('【柏宝库了解清单兼容协议】');
     expect(on.system).toContain('【了解清单规则】');
     expect(on.user).toContain('k1. 认定主角是行商');
     const off = buildSummaryPrompt(args);

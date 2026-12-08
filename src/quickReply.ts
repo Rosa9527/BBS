@@ -4,7 +4,7 @@ const BTN_ID = 'bbs-qr-button';
 const BAR_CLASS = 'bbs-qr-bar'; // 仅当 #qr--bar 不存在时,我们自建的条加这个标记类,便于回收
 
 /**
- * 往聊天框上方注入一个「柏宝书」按钮,外观与 ST 原生快速回复按钮**完全一致**。
+ * 往聊天框上方注入一个「柏宝库」按钮,外观与 ST 原生快速回复按钮**完全一致**。
  *
  * 做法照搬相邻插件 JS-Slash-Runner 的范式(src/panel/script/use_button_destination_element.ts
  * 与 Script.vue):按钮就是一个 `<div class="qr--button menu_button interactable">文字</div>`,
@@ -49,8 +49,8 @@ function buildButton(): HTMLElement {
   btn.id = BTN_ID;
   btn.className = 'qr--button menu_button interactable';
   btn.setAttribute('tabindex', '0');
-  btn.title = '打开柏宝书';
-  btn.textContent = '柏宝书';
+  btn.title = '打开柏宝库';
+  btn.textContent = '柏宝库';
   btn.addEventListener('click', e => {
     e.preventDefault();
     e.stopPropagation();

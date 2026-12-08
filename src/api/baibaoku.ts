@@ -1,5 +1,5 @@
 /**
- * 柏宝库向量接口的前端纯传输层。
+ * 柏宝库后端向量接口的前端传输层。
  * 只负责把 /api/plugins/baibaoku/v1/vec/* 请求发出去;database/scope 等业务参数由调用方传入。
  * 向量记忆的「选哪个库/哪个 scope」逻辑在 memory/vector/scope.ts,不在这里。
  */
@@ -60,7 +60,7 @@ async function request<T>(action: string, body: Record<string, unknown>): Promis
     | { ok: false; error?: { code?: string; message?: string } }
     | null;
   if (!resp.ok || !payload?.ok) {
-    const msg = (payload && !payload.ok && payload.error?.message) || `柏宝库请求失败:${action}`;
+    const msg = (payload && !payload.ok && payload.error?.message) || `柏宝库后端请求失败:${action}`;
     const err = new Error(msg) as Error & { code?: string };
     if (payload && !payload.ok) err.code = payload.error?.code;
     throw err;
@@ -68,7 +68,7 @@ async function request<T>(action: string, body: Record<string, unknown>): Promis
   return payload.data;
 }
 
-/** 后端柏宝库是否可用(驱动就绪)。失败静默返回 false,不阻断主流程。 */
+/** 柏宝库后端是否可用(驱动就绪)。失败静默返回 false,不阻断主流程。 */
 export async function isBaiBaoKuAvailable(): Promise<boolean> {
   try {
     const resp = await fetch(`${BASE_URL}/status`, { method: 'GET' });

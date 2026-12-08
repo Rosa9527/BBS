@@ -329,7 +329,7 @@ export async function createNewChatWithCarryover(): Promise<boolean> {
         newBundleHash = hash;
       }
     } catch (e) {
-      console.warn('[柏宝书向量] 建 bundle 失败(新对话将不带源向量召回):', e);
+      console.warn('[柏宝库向量] 建 bundle 失败(新对话将不带源向量召回):', e);
     }
   }
 

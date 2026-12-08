@@ -1,12 +1,12 @@
-# 柏宝书公开读取接口（API v1）
+# 柏宝库公开读取接口（API v1）
 
-本文面向 SillyTavern 插件、脚本和预设作者。柏宝书提供三种只读入口：
+本文面向 SillyTavern 插件、脚本和预设作者。柏宝库提供三种只读入口：
 
 1. JavaScript 全局 API：`globalThis.STBaiBaiBook`
 2. STscript 斜杠命令：`/bbs-get`
 3. ST 宏：`{{bbsVars}}`、`{{bbsVar::路径}}` 等
 
-公开接口只返回深拷贝 DTO，不暴露 Vue 响应式对象、聊天消息引用或写入方法。外部代码修改返回值不会改动柏宝书数据。
+公开接口只返回深拷贝 DTO，不暴露 Vue 响应式对象、聊天消息引用或写入方法。外部代码修改返回值不会改动柏宝库数据。
 
 ## 兼容约定
 
@@ -16,7 +16,7 @@
 - `at: "after"`：状态包含目标楼，即重放 `mesid <= floor` 的摘要增量；这是默认值。
 - 标记为番外的 `bbs_omit` 楼层始终被忽略。
 - 状态重放使用当前页有效的楼层记忆，楼层可以先有状态增量，再生成剧情摘要。
-- 接口读取能力不依赖“柏宝书 · 记忆引擎”总开关是否开启。
+- 接口读取能力不依赖“柏宝库 · 记忆引擎”总开关是否开启。
 
 完整快照、历史和楼层上下文 DTO 会返回覆盖信息：
 
@@ -56,7 +56,7 @@ function useBaiBaiBook(callback) {
 const api = globalThis.STBaiBaiBook;
 
 console.log(api.apiVersion);     // 1
-console.log(api.pluginVersion);  // 柏宝书插件版本
+console.log(api.pluginVersion);  // 柏宝库插件版本
 console.log(api.capabilities);
 ```
 
@@ -167,7 +167,7 @@ const after = globalThis.STBaiBaiBook.getSnapshot({
 
 ### 读取变量
 
-变量路径与柏宝书内部一致，支持点号和数字数组下标：
+变量路径与柏宝库内部一致，支持点号和数字数组下标：
 
 ```js
 const favor = globalThis.STBaiBaiBook.getVar('关系.爱丽丝.好感度');
@@ -194,7 +194,7 @@ console.log(history.coverage);
 
 `before: 42` 只包含 `mesid < 42` 的剧情。`text` 是只带绝对时间、按时间顺序拼好的压缩历史文本；`relativeText` 会额外加入“昨天”“三天前”和周几等相对时间，参照点是本次查询截止位置之前的最新故事时间。`nodes` 同时提供每个被选中摘要/总结节点的层级、时间和覆盖楼层范围。
 
-柏宝书会优先使用可完整代表一段历史的最高层总结；若总结节点存在失效后代，则自动拆回仍然有效的下层节点。
+柏宝库会优先使用可完整代表一段历史的最高层总结；若总结节点存在失效后代，则自动拆回仍然有效的下层节点。
 
 ### 读取正常注入口径的历史剧情
 
@@ -206,16 +206,16 @@ console.log(injectedHistory.nodes);
 console.log(injectedHistory.coverage);
 ```
 
-`getInjectedHistory()` 与柏宝书正常记忆注入共用同一套节点选择规则：只返回正文已经隐藏、已离开滑动窗口的有效摘要，并使用当前最新故事时间生成相对时间。`relativeText` 是宏和正常注入使用的历史正文；`text` 是相同节点的纯绝对时间版本。
+`getInjectedHistory()` 与柏宝库正常记忆注入共用同一套节点选择规则：只返回正文已经隐藏、已离开滑动窗口的有效摘要，并使用当前最新故事时间生成相对时间。`relativeText` 是宏和正常注入使用的历史正文；`text` 是相同节点的纯绝对时间版本。
 
-返回值不包含柏宝书内部注入槽使用的外围提示语，只包含历史剧情正文。
+返回值不包含柏宝库内部注入槽使用的外围提示语，只包含历史剧情正文。
 
 ### 读取单楼
 
 ```js
 const floor = globalThis.STBaiBaiBook.getFloor(42);
 
-console.log(floor.body);             // 按柏宝书规则清洗后的楼层正文
+console.log(floor.body);             // 按柏宝库规则清洗后的楼层正文
 console.log(floor.omitted);          // 是否番外
 console.log(floor.memory.valid);     // 是否有当前页可用楼层记忆
 console.log(floor.memory.summary);
@@ -389,6 +389,6 @@ globalThis.STBaiBaiBook.capabilities.parameterizedMacros
 - `before` 可取 `0` 到 `chat.length`；它表示排他的截止索引。
 - 当前没有打开聊天时，末尾快照和历史返回空结果；需要具体楼层的方法会因无有效楼层而抛错。
 - API DTO 可自由缓存和修改，但它是读取时刻的副本；需要最新值时重新查询并比较 `revision`。
-- 不要读取柏宝书内部的 `memory` 响应式对象或直接解析 `chatMetadata`。这些属于内部实现，不受 API v1 兼容承诺保护。
+- 不要读取柏宝库内部的 `memory` 响应式对象或直接解析 `chatMetadata`。这些属于内部实现，不受 API v1 兼容承诺保护。
 
 公开 TypeScript 类型定义位于 `src/public/types.ts`。

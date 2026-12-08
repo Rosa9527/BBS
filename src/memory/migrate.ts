@@ -1,20 +1,20 @@
 /**
  * 从 Horae 迁移记忆数据。
  *
- * 关键事实:Horae 与柏宝书共用**同一批聊天文件的同一批消息对象**——Horae 把数据挂在
- * `chat[i].horae_meta`,柏宝书挂在 `chat[i].extra.bbs_leaf`,两者并存于同一条 msg 上。
- * 所以迁移直接读「当前打开聊天」的 `ctx.chat[i].horae_meta` 产出柏宝书数据,不跨文件。
+ * 关键事实:Horae 与柏宝库共用**同一批聊天文件的同一批消息对象**——Horae 把数据挂在
+ * `chat[i].horae_meta`,柏宝库挂在 `chat[i].extra.bbs_leaf`,两者并存于同一条 msg 上。
+ * 所以迁移直接读「当前打开聊天」的 `ctx.chat[i].horae_meta` 产出柏宝库数据,不跨文件。
  * 范式照搬 carryover.ts:读源 → 造叶子(挂 extra)+ 森林(写 metadata)+ 把最终状态编码成种子 delta。
  *
  * 模型映射(详见 memory 里的 horae-migration-feature):
  *  - 每个有叙事的 AI 楼 → 一片叶子;text = 该楼非摘要 events 的 summary 拼接。
- *  - Horae 时间是**时间点**(每层一个),柏宝书是**时间段**:叶子 timeEnd = 本层时间点,
+ *  - Horae 时间是**时间点**(每层一个),柏宝库是**时间段**:叶子 timeEnd = 本层时间点,
  *    timeStart = 上一已知时间点(段的左界);缺失则沿用上一已知值(carry-forward)。
- *  - Horae autoSummaries(带 range/depth、嵌套 mergedSummaries)→ 柏宝书森林 comp 节点:
+ *  - Horae autoSummaries(带 range/depth、嵌套 mergedSummaries)→ 柏宝库森林 comp 节点:
  *    递归 flatten,depth→level,childIds 由「直接子条目 + 范围内未被子条目覆盖的叶子」重建。
  *  - 物品/计划是 Horae 的**逐层快照**(非增量),按楼序折叠出最终态,整包作为 add-delta 挂到
  *    最后一片叶子(避免逐层重放重复累加)。
- *  - 弃掉柏宝书没有的:affection / npcs / costumes / mood / relationships / RPG / customTables。
+ *  - 弃掉柏宝库没有的:affection / npcs / costumes / mood / relationships / RPG / customTables。
  */
 
 import { getContext, type STMessage } from '@/st/context';
@@ -133,7 +133,7 @@ export interface MigrationPlan {
   itemCount: number;
   /** 未了结计划/悬念数 */
   planCount: number;
-  /** 当前柏宝书是否已有森林数据(将被覆盖) */
+  /** 当前柏宝库是否已有森林数据(将被覆盖) */
   willOverwrite: boolean;
 }
 
@@ -252,7 +252,7 @@ export function computeMigrationPlan(): MigrationPlan {
   };
 }
 
-/** chat 上是否已有柏宝书叶子(用于「将覆盖」提示)。 */
+/** chat 上是否已有柏宝库叶子(用于「将覆盖」提示)。 */
 function hasAnyLeaf(chat: STMessage[]): boolean {
   return chat.some(m => !!m?.extra?.bbs_leaf);
 }
@@ -260,7 +260,7 @@ function hasAnyLeaf(chat: STMessage[]): boolean {
 /* ============ 执行迁移 ============ */
 
 /**
- * 把当前聊天里的 Horae 数据迁移成柏宝书数据。返回是否成功。
+ * 把当前聊天里的 Horae 数据迁移成柏宝库数据。返回是否成功。
  * 直接写当前 chat 的消息 extra(叶子)与 chatMetadata(森林),落盘后刷新。
  */
 export async function runHoraeMigration(): Promise<boolean> {
@@ -426,12 +426,12 @@ export async function runHoraeMigration(): Promise<boolean> {
     return true;
   } catch (e) {
     toast(`迁移失败:${e instanceof Error ? e.message : String(e)}`, 'error');
-    console.error('[柏宝书] Horae 迁移失败:', e);
+    console.error('[柏宝库] Horae 迁移失败:', e);
     return false;
   }
 }
 
-/** 规整 depth → 柏宝书 level(≥1)。 */
+/** 规整 depth → 柏宝库 level(≥1)。 */
 function normalizeDepth(depth: unknown): number {
   const n = typeof depth === 'number' ? depth : parseInt(String(depth ?? ''), 10);
   return Number.isFinite(n) && n >= 1 ? n : 1;

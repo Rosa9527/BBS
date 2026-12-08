@@ -410,9 +410,9 @@ async function confirmUpdate() {
   try {
     await performUpdate();
     // performUpdate 成功后会自动刷新页面;走到这里通常是已触发刷新倒计时
-    toastr?.success?.('更新成功,正在刷新页面…', '柏宝书');
+    toastr?.success?.('更新成功,正在刷新页面…', '柏宝库');
   } catch (e) {
-    toastr?.error?.(`更新失败:${e instanceof Error ? e.message : String(e)}`, '柏宝书');
+    toastr?.error?.(`更新失败:${e instanceof Error ? e.message : String(e)}`, '柏宝库');
   }
 }
 
@@ -491,8 +491,8 @@ const migratePlan = computed<MigrationPlan>(() => computeMigrationPlan());
 // 确认文案随「是否覆盖」变化
 const migrateConfirmText = computed(() =>
   migratePlan.value.willOverwrite
-    ? '当前聊天已有柏宝书数据,迁移会覆盖现有摘要并在各楼写入数据。继续吗?'
-    : '将把当前聊天里的 Horae 旧数据迁移成柏宝书记忆。继续吗?',
+    ? '当前聊天已有柏宝库数据,迁移会覆盖现有摘要并在各楼写入数据。继续吗?'
+    : '将把当前聊天里的 Horae 旧数据迁移成柏宝库记忆。继续吗?',
 );
 async function runMigrate() {
   migrateConfirmOpen.value = false;
@@ -683,7 +683,7 @@ const DATA_MACROS = [
   {
     token: '{{bbsInjectedHistory}}',
     title: '正常注入历史',
-    desc: '与柏宝书正常注入一致,自动跳过滑动窗口内仍发送全文的摘要。',
+    desc: '与柏宝库正常注入一致,自动跳过滑动窗口内仍发送全文的摘要。',
   },
   {
     token: '{{bbsHistory}}',
@@ -754,7 +754,7 @@ function exportPublicApiDocument() {
     <div class="bbs-master" :class="{ 'is-off': !apiSettings.enabled }">
       <span class="bbs-master-spine" aria-hidden="true"></span>
       <div class="bbs-master-text">
-        <span class="bbs-master-title">柏宝书 · 记忆引擎</span>
+        <span class="bbs-master-title">柏宝库 · 记忆引擎</span>
       </div>
       <button
         type="button"
@@ -819,13 +819,13 @@ function exportPublicApiDocument() {
           <span class="bbs-field-label">在 ST 顶栏显示按钮</span>
           <input v-model="ui.showTopBar" type="checkbox" class="bbs-checkbox" />
         </label>
-        <p class="bbs-field-hint">在酒馆顶部导航栏(用户设定管理左侧)加一个快速打开柏宝书的按钮,免去每次点左下角魔杖。左下角魔杖入口照旧保留。</p>
+        <p class="bbs-field-hint">在酒馆顶部导航栏(用户设定管理左侧)加一个快速打开柏宝库的按钮,免去每次点左下角魔杖。左下角魔杖入口照旧保留。</p>
 
         <label class="bbs-switch-row">
           <span class="bbs-field-label">在聊天框上方显示按钮</span>
           <input v-model="ui.showQuickReply" type="checkbox" class="bbs-checkbox" />
         </label>
-        <p class="bbs-field-hint">在输入框上方(与快速回复同位)加一个「柏宝书」按钮,跟随酒馆主题美化。</p>
+        <p class="bbs-field-hint">在输入框上方(与快速回复同位)加一个「柏宝库」按钮,跟随酒馆主题美化。</p>
 
         <label class="bbs-switch-row">
           <span class="bbs-field-label">启用楼层界面</span>
@@ -839,7 +839,7 @@ function exportPublicApiDocument() {
             <span class="bbs-field-label">显示屏幕悬浮球</span>
             <input v-model="ui.showOrb" type="checkbox" class="bbs-checkbox" />
           </label>
-          <p class="bbs-field-hint">在屏幕边缘挂一枚可拖动的悬浮球,点击即开柏宝书。拖到中间可常驻悬浮,拖近左右边缘则吸附贴边。</p>
+          <p class="bbs-field-hint">在屏幕边缘挂一枚可拖动的悬浮球,点击即开柏宝库。拖到中间可常驻悬浮,拖近左右边缘则吸附贴边。</p>
 
           <!-- 形状:仅开启时可配 -->
           <div v-if="ui.showOrb" class="bbs-field">
@@ -1000,7 +1000,7 @@ function exportPublicApiDocument() {
           <span class="bbs-field-label">仅注入剧情摘要</span>
           <input v-model="apiSettings.summaryOnlyMode" type="checkbox" class="bbs-checkbox" />
         </label>
-        <p class="bbs-field-hint">兼容角色卡自带的变量系统。开启后仍会分析、保存并在柏宝书内展示物品、角色、场景、计划和变量,但不再把当前状态注入主模型(下方各块开关也随之不生效),也不再向后续楼层正文写入物品/变量变动旁注。已有楼层中的旁注不会主动清理;场景页的「前往」功能不受影响。</p>
+        <p class="bbs-field-hint">兼容角色卡自带的变量系统。开启后仍会分析、保存并在柏宝库内展示物品、角色、场景、计划和变量,但不再把当前状态注入主模型(下方各块开关也随之不生效),也不再向后续楼层正文写入物品/变量变动旁注。已有楼层中的旁注不会主动清理;场景页的「前往」功能不受影响。</p>
 
         <hr class="bbs-rule" />
 
@@ -1056,7 +1056,7 @@ function exportPublicApiDocument() {
 
       <!-- 排除角色 -->
       <Collapsible title="排除角色" :open="false">
-        <p class="bbs-field-hint">已排除角色所在的聊天会跳过柏宝书的摘要、隐藏和注入功能。同名角色也会一并排除。</p>
+        <p class="bbs-field-hint">已排除角色所在的聊天会跳过柏宝库的摘要、隐藏和注入功能。同名角色也会一并排除。</p>
         <div class="bbs-channel-bar">
           <span class="bbs-field-label">
             已排除 {{ apiSettings.excludedChars.length }} 个
@@ -1461,7 +1461,7 @@ function exportPublicApiDocument() {
               class="bbs-vec-backend"
               :class="vecBackend === 'backend' ? 'is-backend' : 'is-local'"
             >
-              {{ vecBackend === 'backend' ? '柏宝库' : '前端' }}
+              {{ vecBackend === 'backend' ? '柏宝库后端' : '前端' }}
             </span>
           </div>
           <p class="bbs-field-hint">

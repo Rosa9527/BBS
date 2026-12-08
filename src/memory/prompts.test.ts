@@ -176,14 +176,14 @@ describe('new built-in prompts', () => {
     expect(parts.user).toContain('CUSTOM_PROFILE');
     expect(parts.system).not.toContain('CUSTOM_PROFILE');
     expect(parts.system).not.toContain(args.content);
-    expect(parts.system).toContain('【柏宝书主角档案兼容协议】');
+    expect(parts.system).toContain('【柏宝库主角档案兼容协议】');
     // 补充段截自 summary.txt,标题一改就会静默截成空串
     expect(parts.system).toContain('【摘要时间语言铁律】');
     // 主角/局势卡补充原是手抄,落后内置缺了伤势证据与局势卡口径;截取后与内置同一份
     expect(parts.system).toContain('【临时伤势与恢复证据】');
     expect(parts.system).toContain('本楼结束时的局面');
     // 伤情更正只给教 conditionPatch 的 v0.17 模板,别的模板不必多这一段
-    expect(parts.system).not.toContain('【柏宝书伤情写法更正】');
+    expect(parts.system).not.toContain('【柏宝库伤情写法更正】');
     expect(parts.system).not.toMatch(/\{\{\w+\}\}/);
   });
 
@@ -216,9 +216,9 @@ describe('new built-in prompts', () => {
     // 它自带主角节且只差伤情写法,补一句更正即可;再整段重发主角规则就是新旧两种写法并存
     apiSettings.prompts.summary = 'CUSTOM ═══ 【主角当前档案规则】 conditionPatch {{content}}';
     const system = buildSummaryPrompt(args).system;
-    expect(system).toContain('【柏宝书伤情写法更正】');
+    expect(system).toContain('【柏宝库伤情写法更正】');
     expect(system).toContain('主角与 NPC 的 condition 一律整段覆盖');
-    expect(system).not.toContain('【柏宝书主角档案兼容协议】');
+    expect(system).not.toContain('【柏宝库主角档案兼容协议】');
   });
 
   it('slices exactly one section for each shared rule', () => {

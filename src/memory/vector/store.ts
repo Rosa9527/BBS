@@ -1,7 +1,7 @@
 /**
  * 向量存储的调度层 + 纯前端本地实现(IndexedDB),集中在这一个文件,尽量不污染其它代码。
  *
- * 后端柏宝库装了 → 走 BackendStore(转发 api/baibaoku.ts);没装 → 自动透明降级到
+ * 安装柏宝库后端时走 BackendStore(转发 api/baibaoku.ts);其余情况使用
  * LocalStore:索引存浏览器 IndexedDB,召回只在当前聊天范围(不跨聊天、不跨设备)。
  *
  * 对外导出与 api/baibaoku.ts **同名同签名**的 vec* 函数:调用方(index.ts / recall.ts)
