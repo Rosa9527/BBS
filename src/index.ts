@@ -1,5 +1,5 @@
 import { hydrateSettings } from '@/api/settings';
-import { bindEngine, handleGenerationIntercept } from '@/memory/engine';
+import { bindEngine, startAutomaticSummary } from '@/memory/engine';
 import { runVectorRecall, shouldRecallForType } from '@/memory/vector/recall';
 import { refreshInjection } from '@/memory/inject';
 import { syncTimeTagRegex } from '@/memory/timeTag';
@@ -25,21 +25,18 @@ const HOST_ID = 'bbs-app-host';
 
 /**
  * 生成拦截器:ST 在每次生成前会 await 调用 manifest.generate_interceptor 指名的全局函数,
- * 签名 (chat, contextSize, abort, type),调 abort(true) 即中止本次生成。
- * 这里委托给引擎判断「积压楼层过多」并按需拦截 + 插提示楼。挂在 globalThis 上供 ST 找到。
+ * 摘要在后台运行,这里仅等待已启用的向量召回。
  */
 (globalThis as Record<string, unknown>).bbs_generateInterceptor = async (
   _chat: unknown,
   _contextSize: number,
-  abort: (immediately: boolean) => void,
+  _abort: (immediately: boolean) => void,
   type: string | undefined,
 ): Promise<void> => {
   try {
-    // 先走积压拦截:返回 true = 已 abort 本次生成,无需召回(生成不会发生)。
-    const intercepted = await handleGenerationIntercept(type, abort);
-    // 放行且该类型需要召回 → 阻塞式向量召回(写注入槽后再放行生成)。
-    // 召回内部自带向量开关/可用性判断,失败静默降级,绝不影响生成。
-    if (!intercepted && shouldRecallForType(type)) {
+    void startAutomaticSummary(type);
+    // 该类型需要召回时,等召回结果写入本次提示词。
+    if (shouldRecallForType(type)) {
       await runVectorRecall();
     }
   } catch (e) {

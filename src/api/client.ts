@@ -293,12 +293,17 @@ export function mainApiAvailable(): boolean {
  * ⚠️ 这条路径的请求体由 ST 构造,带不上 `tool_choice: 'none'`,第三方 fetch 拦截器
  * (如防截断脚本)仍可能改写它。摘要/重摘要尽量指派副 API 渠道,走 buildRequestBody 那条路。
  */
-export async function requestViaMainApi(messages: ChatMsg[], _opts: RequestOptions = {}): Promise<string> {
+export async function requestViaMainApi(
+  messages: ChatMsg[],
+  options: RequestOptions & { useCurrentResponseLength?: boolean } = {},
+): Promise<string> {
   const ctx = getContext();
   if (typeof ctx?.generateRaw !== 'function') {
     throw new ApiError('当前 ST 版本不支持 generateRaw,无法跟随主 API');
   }
-  const content = (await ctx.generateRaw({ prompt: messages, responseLength: MAIN_API_RESPONSE_LENGTH }))?.trim();
+  // ST 实现自定义长度时会暂时改写全局设置,后台请求沿用当前长度以免影响并行的主对话。
+  const responseLength = options.useCurrentResponseLength ? null : MAIN_API_RESPONSE_LENGTH;
+  const content = (await ctx.generateRaw({ prompt: messages, responseLength }))?.trim();
   if (!content) throw new ApiError('主 API 返回空内容');
   return content;
 }

@@ -939,7 +939,7 @@ function exportPublicApiDocument() {
           <span class="bbs-field-label">启用自动摘要</span>
           <input v-model="apiSettings.autoSummaryEnabled" type="checkbox" class="bbs-checkbox" />
         </label>
-        <p class="bbs-field-hint">开启后自动摘要并隐藏旧楼,同时启用正文时间标签(剧情时间锚点)与积压拦截(漏摘时拦截发送、提示补摘)。</p>
+        <p class="bbs-field-hint">生成新回复时后台摘要旧楼。主对话立即继续，缺摘要的楼仍发送原文。</p>
         <div class="bbs-num-row">
           <span class="bbs-field-label">字数档位</span>
           <BbsSelect v-model="apiSettings.verbosity" :options="VERBOSITY_OPTIONS" class="bbs-select-narrow" aria-label="字数档位" />
@@ -949,7 +949,7 @@ function exportPublicApiDocument() {
           <span class="bbs-field-label">保留最近 AI 消息数</span>
           <input v-model.number="apiSettings.keepRecent" class="bbs-input bbs-num" type="number" min="0" />
         </label>
-        <p class="bbs-field-hint">保留多少条 AI 消息发送全文,超出部分自动隐藏并发送摘要。</p>
+        <p class="bbs-field-hint">最近这些 AI 消息保留全文。更早的楼摘要完成后，下次生成使用摘要。</p>
         <label class="bbs-num-row">
           <span class="bbs-field-label">每次总结 AI 消息数</span>
           <input v-model.number="apiSettings.leafBatchThreshold" class="bbs-input bbs-num" type="number" min="0" />
@@ -1056,7 +1056,7 @@ function exportPublicApiDocument() {
 
       <!-- 排除角色 -->
       <Collapsible title="排除角色" :open="false">
-        <p class="bbs-field-hint">勾选的角色名(含同名的重名卡)所在聊天里,柏宝书的所有功能都不生效——不摘要、不隐藏、不注入、不拦截。适合工具性、不需要记忆的角色。</p>
+        <p class="bbs-field-hint">已排除角色所在的聊天会跳过柏宝书的摘要、隐藏和注入功能。同名角色也会一并排除。</p>
         <div class="bbs-channel-bar">
           <span class="bbs-field-label">
             已排除 {{ apiSettings.excludedChars.length }} 个

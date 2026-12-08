@@ -51,8 +51,8 @@ const TIMETAG_INJECT_DEPTH = 0;
 
 /**
  * 一条叶子是否「已启用」(应注入)。
- * 生成与使用解耦:叶子对所有楼层提前生成,但只有当它所在消息已被隐藏(is_system,
- * 原文移出主上下文)时才注入顶替原文;仍在保留窗口发全文的叶子暂不注入,避免与全文重复。
+ * 生成与使用解耦:原文已移出主上下文(is_system)的楼层使用摘要。
+ * 仍发全文的楼层跳过摘要注入,避免重复。
  */
 function leafActiveAt(chat: STMessage[] | null, i: number): boolean {
   if (!chat) return false;

@@ -3,8 +3,9 @@ import * as client from '@/api/client';
 import * as settings from '@/api/settings';
 import * as context from '@/st/context';
 import type { STContext, STMessage } from '@/st/context';
-import * as notices from '@/st/toast';
-import { batchBackfill, checkResummary, currentSummaryPromise, handleGenerationIntercept, openingPendingFloor, planBatches, summarizeFloor, summarizeSelected } from './engine';
+import { effectScope } from 'vue';
+import { batchBackfill, bindEngine, checkResummary, currentSummaryPromise, planBatches, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
+import { selectInjectionNodes } from './inject';
 import { buildBatchThinking, buildResummaryPrompt, buildSummaryThinking, RESUMMARY_THINKING_CHECKLIST, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
 
 /** 新提示词的成文顺序段落标记(替代旧 RULE_SUMMARY_COMPOSITION 常量)。 */
@@ -44,7 +45,6 @@ beforeEach(() => {
   vi.spyOn(client, 'mainApiAvailable').mockReturnValue(true);
   vi.spyOn(client, 'requestViaMainApi').mockResolvedValue(JSON.stringify(summary));
   vi.spyOn(context, 'getCheckWorldInfo').mockResolvedValue(null);
-  vi.spyOn(notices, 'toast').mockImplementation(() => {});
 });
 
 afterEach(async () => {
@@ -63,100 +63,159 @@ function useChat(chat: STMessage[]) {
   } as STContext);
 }
 
-describe('openingPendingFloor', () => {
-  it.each([
-    ['empty chat', [], -1],
-    ['only the first user message', [message(true)], -1],
-    ['a real greeting before the user', [message(), message(true)], 0],
-    ['a response after the first user message', [message(true), message()], -1],
-    ['an omitted user message before the response', [
-      message(true, { extra: { bbs_omit: true } }), message(),
-    ], -1],
-    ['a system notice before a real greeting', [
-      message(false, { is_system: true, extra: { type: 'narrator' } }), message(),
-    ], 1],
-    ['multiple AI messages', [message(), message(true), message()], -1],
-    ['an already summarized greeting', [message(false, { extra: { bbs_leaf: leaf() } })], -1],
-    ['a greeting with complete time tags', [message(false, {
-      mes: `<bbs_start>${summary.timeStart}</bbs_start>Greeting<bbs_end>${summary.timeEnd}</bbs_end>`,
-    })], -1],
-    ['a greeting missing its end tag', [message(false, {
-      mes: `<bbs_start>${summary.timeStart}</bbs_start>Greeting`,
-    })], 0],
-  ] as const)('%s', (_name, chat, expected) => {
-    expect(openingPendingFloor([...chat])).toBe(expected);
-  });
-});
+describe('background summaries outside the retention window', () => {
+  const originalKeep = settings.apiSettings.keepRecent;
 
-describe('opening generation interception', () => {
-  it.each([
-    ['swipe', false],
-    ['regenerate', false],
-    ['swipe', true],
-    ['regenerate', true],
-  ] as const)('does not summarize the rewritten last AI (%s, greeting=%s)', async (type, greeting) => {
-    const ai = message(false, { swipe_id: 1, swipes: ['The first response.'] });
-    const chat = greeting ? [ai] : [message(true), ai];
-    useChat(chat);
-    const before = structuredClone(chat);
-    const abort = vi.fn();
-
-    expect(await handleGenerationIntercept(type, abort)).toBe(false);
-
-    expect(abort).not.toHaveBeenCalled();
-    expect(notices.toast).not.toHaveBeenCalled();
-    expect(client.requestViaMainApi).not.toHaveBeenCalled();
-    expect(chat).toEqual(before);
-    expect(memory.state.time).toBeFalsy();
+  beforeEach(() => {
+    settings.apiSettings.keepRecent = 3;
   });
 
-  it('does not attach the old page summary to the new swipe', async () => {
-    const ai = message(false, {
-      swipe_id: 1,
-      swipes: ['The first response.'],
-      extra: { bbs_leaf: leaf() },
-    });
-    const chat = [message(true), ai];
-    useChat(chat);
-    const before = structuredClone(chat);
+  afterEach(() => {
+    settings.apiSettings.keepRecent = originalKeep;
+  });
 
-    await handleGenerationIntercept('swipe', vi.fn());
+  it('keeps the opening and recent replies raw until enough AI replies exist', async () => {
+    const chat = [message(), message(true), message(), message(true), message()];
+    useChat(chat);
+
+    expect(startAutomaticSummary('normal')).toBeUndefined();
+    await syncHiddenNow();
 
     expect(client.requestViaMainApi).not.toHaveBeenCalled();
-    expect(notices.toast).not.toHaveBeenCalled();
-    expect(chat).toEqual(before);
+    expect(chat.every(floor => !floor.is_system && !floor.extra?.bbs_leaf)).toBe(true);
   });
 
-  it.each(['normal', 'swipe', 'regenerate'])(
-    'still establishes a real greeting anchor when the last message is user (%s)',
-    async type => {
-      const chat = [message(), message(true)];
-      useChat(chat);
-      const abort = vi.fn();
-
-      expect(await handleGenerationIntercept(type, abort)).toBe(false);
-
-      expect(abort).not.toHaveBeenCalled();
-      expect(notices.toast).toHaveBeenCalledOnce();
-      expect(client.requestViaMainApi).toHaveBeenCalledOnce();
-      expect(chat[0].extra?.bbs_leaf).toMatchObject({
-        timeStart: summary.timeStart,
-        timeEnd: summary.timeEnd,
-        swipe: 0,
+  it('starts summarizing the floor displaced by the newly rendered reply', async () => {
+    const chat = [message(), message(), message()];
+    useChat(chat);
+    const ctx = context.getContext()!;
+    let rendered: ((...args: unknown[]) => void) | undefined;
+    ctx.eventTypes = { CHARACTER_MESSAGE_RENDERED: 'rendered' } as STContext['eventTypes'];
+    ctx.eventSource = { on: (_event, handler) => { rendered = handler; } };
+    const scope = effectScope();
+    scope.run(bindEngine);
+    try {
+      const started = Promise.withResolvers<void>();
+      const response = Promise.withResolvers<string>();
+      vi.mocked(client.requestViaMainApi).mockImplementationOnce(() => {
+        started.resolve();
+        return response.promise;
       });
-    },
-  );
+      expect(startAutomaticSummary('normal')).toBeUndefined();
+      chat.push(message());
+      rendered?.(3, 'normal');
+      await started.promise;
+      const running = startAutomaticSummary('normal');
+      response.resolve(JSON.stringify(summary));
+      await running;
+      expect(chat.map(floor => Boolean(floor.extra?.bbs_leaf))).toEqual([true, false, false, false]);
+    } finally {
+      scope.stop();
+    }
+  });
 
-  it('summarizes the first generated reply normally after the next user message', async () => {
-    const chat = [message(true), message(), message(true)];
+  it('keeps a retained reply and its user message raw even if it has an existing summary', async () => {
+    const chat = [message(), message(true), message(false, { extra: { bbs_leaf: leaf() } }), message(), message()];
     useChat(chat);
 
-    await handleGenerationIntercept('normal', vi.fn());
-    await currentSummaryPromise();
+    await syncHiddenNow();
 
-    expect(notices.toast).not.toHaveBeenCalled();
-    expect(client.requestViaMainApi).toHaveBeenCalledOnce();
+    expect(chat.every(floor => !floor.is_system)).toBe(true);
+    expect(selectInjectionNodes([], chat)).toEqual([]);
+  });
+
+  it('leaves the prompt usable while a request is pending and catches up to the next window on another trigger', async () => {
+    const replies = ['Floor one.', 'Floor two.', 'Floor three.', 'Floor four.', 'Floor five.'];
+    const chat = replies.map(mes => message(false, { mes }));
+    useChat(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    const started = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<string>();
+    request.mockImplementationOnce(() => {
+      started.resolve();
+      return response.promise;
+    });
+
+    const running = startAutomaticSummary('normal');
+    await started.promise;
+    expect(startAutomaticSummary('normal')).toBe(running);
+
+    await syncHiddenNow();
+    expect(chat.every(floor => !floor.is_system)).toBe(true);
+    expect(selectInjectionNodes([], chat)).toEqual([]);
+
+    response.resolve(JSON.stringify(summary));
+    await running;
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls.map(([messages]) => messages.find(m => m.role === 'user')?.content))
+      .toEqual([expect.stringContaining(replies[0]), expect.stringContaining(replies[1])]);
+    expect(chat.map(floor => Boolean(floor.extra?.bbs_leaf))).toEqual([true, true, false, false, false]);
+
+    chat.push(message(false, { mes: 'Floor six.' }));
+    await syncHiddenNow();
+    expect(chat.map(floor => floor.is_system)).toEqual([true, true, false, false, false, false]);
+    expect(selectInjectionNodes([], chat)).toHaveLength(2);
+    await startAutomaticSummary('normal');
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(chat.map(floor => Boolean(floor.extra?.bbs_leaf))).toEqual([true, true, true, false, false, false]);
+  });
+
+  it('keeps a gap and its user text visible even when a subsequent floor already has a summary', async () => {
+    const chat = [
+      message(true, { is_system: true, extra: { bbs_hidden: true } }),
+      message(false, { is_system: true, extra: { bbs_hidden: true } }),
+      message(true),
+      message(false, { extra: { bbs_leaf: leaf() } }),
+      message(), message(), message(),
+    ];
+    useChat(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockRejectedValue(new Error('API unavailable'));
+
+    await startAutomaticSummary('normal');
+    await syncHiddenNow();
+
+    expect(chat.map(floor => floor.is_system)).toEqual([false, false, true, true, false, false, false]);
+    expect(selectInjectionNodes([], chat).map(node => node.text)).toEqual([leaf().text]);
+    expect(chat[1].extra?.bbs_leaf).toBeUndefined();
+
+    request.mockResolvedValue(JSON.stringify(summary));
+    await startAutomaticSummary('normal');
     expect(chat[1].extra?.bbs_leaf?.text).toBe(summary.summary);
+  });
+
+  it.each(['swipe', 'regenerate'])('protects the latest AI for %s even when retention is zero', async type => {
+    settings.apiSettings.keepRecent = 0;
+    const chat = [message(), message(false, { swipe_id: 1, extra: { bbs_leaf: leaf() } })];
+    useChat(chat);
+
+    await startAutomaticSummary(type);
+
+    expect(client.requestViaMainApi).toHaveBeenCalledOnce();
+    expect(chat[0].extra?.bbs_leaf?.text).toBe(summary.summary);
+    expect(chat[1].extra?.bbs_leaf).toEqual(leaf());
+  });
+
+  it('stops the backfill when the user switches chats during a request', async () => {
+    const chat = [message(), message(), message(), message(), message()];
+    useChat(chat);
+    const started = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<string>();
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockImplementationOnce(() => {
+      started.resolve();
+      return response.promise;
+    });
+    const running = startAutomaticSummary('normal');
+    await started.promise;
+
+    const otherChat = [message(), message()];
+    useChat(otherChat);
+    response.resolve(JSON.stringify(summary));
+    await running;
+
+    expect(request).toHaveBeenCalledOnce();
+    expect([...chat, ...otherChat].every(floor => !floor.extra?.bbs_leaf)).toBe(true);
   });
 });
 

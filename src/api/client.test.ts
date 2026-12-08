@@ -3,7 +3,19 @@ import type { ApiChannel } from '@/api/settings';
 import * as context from '@/st/context';
 import type { STContext } from '@/st/context';
 import { RESUMMARY_THINKING_CHECKLIST } from '@/memory/prompts';
-import { buildRequestBody, requestCompletion } from './client';
+import { buildRequestBody, requestCompletion, requestViaMainApi } from './client';
+
+it('keeps the host response length for background requests', async () => {
+  const generateRaw = vi.fn().mockResolvedValue('summary');
+  const mock = vi.spyOn(context, 'getContext').mockReturnValue({ generateRaw } as unknown as STContext);
+  try {
+    const messages = [{ role: 'user' as const, content: 'summarize' }];
+    expect(await requestViaMainApi(messages, { useCurrentResponseLength: true })).toBe('summary');
+    expect(generateRaw).toHaveBeenCalledWith({ prompt: messages, responseLength: null });
+  } finally {
+    mock.mockRestore();
+  }
+});
 
 const channel: ApiChannel = {
   id: 'ch1',
