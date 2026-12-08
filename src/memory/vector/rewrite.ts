@@ -17,7 +17,7 @@ import type { STMessage } from '@/st/context';
 import { getContext } from '@/st/context';
 import { GENERATE_URL } from '@/api/client';
 import { apiSettings, resolveVectorModel } from '@/api/settings';
-import { deriveMemory, getLeaf, leafValid } from '../apply';
+import { deriveMemory, getLeaf, floorStateValid } from '../apply';
 import { resolveKeepStart } from '../engine';
 import { renderHistoryNodes, selectHistoryNodesBefore } from '../inject';
 import { fmtItems, fmtNpcs, fmtPlans, fmtProtagonist, JAILBREAK_PROMPT, QUERY_REWRITE_SYSTEM, QUERY_REWRITE_TAIL } from '../prompts';
@@ -80,7 +80,7 @@ function buildStateSnapshot(chat: STMessage[], upTo: number): string {
 function findSnapshotCut(chat: STMessage[], windowStart: number): number {
   for (let i = windowStart; i < chat.length; i++) {
     if (chat[i]?.extra?.bbs_omit) continue;
-    if (!leafValid(chat[i])) return i;
+    if (!floorStateValid(chat[i])) return i;
   }
   return chat.length;
 }

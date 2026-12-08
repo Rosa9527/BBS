@@ -13,7 +13,7 @@
 import { apiSettings, engineActiveHere } from '@/api/settings';
 import type { STMessage } from '@/st/context';
 import { getContext } from '@/st/context';
-import { buildSceneLocationIndex, classifyNpcPresence, findCurrentSceneId, getLeaf, itemReachableAtScene, leafValid } from './apply';
+import { buildSceneLocationIndex, classifyNpcPresence, findCurrentSceneId, getLeaf, itemReachableAtScene, floorStateValid, storySummaryValid } from './apply';
 import { fmtItems, fmtPlans, fmtResolvedPlans, renderVarsState, selectRecentResolvedPlans, MEMORY_BRIEFING_NOTE, MEMORY_BRIEFING_END } from './prompts';
 import { fmtLifeDetail } from './lifeDetails';
 import { fmtKnowledgeInjection } from './knowledge';
@@ -90,7 +90,7 @@ function resolveStateInjectionDepth(chat: STMessage[] | null): number {
   if (!chat) return STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
   for (let i = chat.length - 1; i >= 0; i--) {
     if (!isTrackableAiMessage(chat[i])) continue;
-    return leafValid(chat[i]) ? STATE_INJECT_DEPTH_AFTER_LATEST_AI : STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
+    return floorStateValid(chat[i]) ? STATE_INJECT_DEPTH_AFTER_LATEST_AI : STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
   }
   return STATE_INJECT_DEPTH_BEFORE_LATEST_AI;
 }
@@ -105,7 +105,7 @@ function buildView(
   if (chat) {
     for (let i = 0; i < chat.length; i++) {
       if (chat[i]?.extra?.bbs_omit) continue; // 番外楼:不进注入视图
-      if (!leafValid(chat[i])) continue; // 陈旧叶子不进视图 → 不注入
+      if (!storySummaryValid(chat[i])) continue; // 陈旧叶子不进视图 → 不注入
       const leaf = getLeaf(chat[i]) as LeafExtra;
       byId.set(leaf.id, {
         id: leaf.id,

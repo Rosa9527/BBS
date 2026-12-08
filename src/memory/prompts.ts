@@ -17,10 +17,11 @@
 import { apiSettings, type Verbosity } from '@/api/settings';
 import { fmtLifeDetail } from './lifeDetails';
 import { fmtKnowledgeForSummary } from './knowledge';
-import { fmtNpcSummaryList, type NpcSummaryView } from './npcRelations';
+import { fmtNpcSummaryList, NPC_AFFINITY_LABELS, type NpcSummaryView } from './npcRelations';
 import { RULE_COMPLETE_TIME_ANCHOR } from './timeTag';
 // 新提示词正文以原版文本文件为准(?raw 内联,可原样保留排版与标签)。
 import summaryRaw from './prompts/summary.txt?raw';
+import stateUpdateRaw from './prompts/state-update.txt?raw';
 import resummaryRaw from './prompts/resummary.txt?raw';
 import resummary2Raw from './prompts/resummary2.txt?raw';
 import tasksRaw from './prompts/tasks.txt?raw';
@@ -232,6 +233,43 @@ const SUMMARY_RULES = SUMMARY_SPLIT.rules;
 /** 设置页仍提供完整可编辑模板;发送时内置规范与材料分别展开,不解析正文中的标题。 */
 export const SUMMARY_PROMPT = SUMMARY_BODY;
 
+const STORY_RULES = `你负责摘要本楼已经发生的剧情。前情仅供核对，保留本楼的关键事件、互动、决定、条件和后果。最终 JSON 只包含 summary 与按时间规则需要的起止时间。场景、角色和其他结构化状态由另一项任务记录。
+
+${sliceSection(SUMMARY_RULES, '═══ 【摘要撰写规则】', '【状态核对】')}
+
+{{time_rule}}`;
+
+const STORY_INPUT = `【主角】{{user}}  【角色】{{char}}
+【前情提要】
+{{history_block}}
+【本楼之前的时间和地点】{{state_time}} / {{state_location}}
+【本轮对话】
+{{content}}`;
+
+export const STORY_SUMMARY_PROMPT = [STORY_RULES, STORY_INPUT, SUMMARY_OUTPUT_PROTOCOL].join('\n\n');
+
+const STATE_INPUT = `【主角】{{user}}  【角色】{{char}}
+【前情，只读】
+{{history_block}}
+【本楼前状态，只读】
+时间 {{state_time}}；位置 {{state_location}}；已知地点路径 {{state_location_path}}
+- 当前局势：\n{{scenefocus_block}}
+- 主角档案：\n{{protagonist_block}}
+- 现有物品：\n{{items_block}}
+- 近期物品变动（已结算）：\n{{itemlog_block}}
+- 已知地点：\n{{scenes_block}}
+- 已登场 NPC（在场标记为本楼前状态）：\n{{npcs_block}}
+- 未了结计划和悬念：\n{{plans_block}}
+- 近期已了结：\n{{resolved_plans_block}}
+{{lifedetails_block}}{{knowledge_block}}{{vars_state_block}}
+【本轮对话】
+{{content}}`;
+
+const STATE_KNOWLEDGE_RULES = '\n【了解清单规则】对照「角色对主角的了解」。knowledge.add 用 who（NPC 原名）、text（一件事，注明认定、怀疑、听说或主角自称）。只记该角色亲见、亲闻或被明确转告的主角姓名、身世、经历或秘密，按人查重；新证据改原条用 update（id k1 等、text），误记才 remove。彼此的知情范围以实际接触为准。';
+const STATE_VARS_RULES = '\n【变量规则】vars 是命令数组。依所给变化规则对本楼新事件结算一次；沿用点或方括号路径。set 用 path/value，add 用 path/delta（可负），assign 用父 path/key/value（追加数组可省 key），remove 用 path 或父 path/key。';
+
+export const STATE_OUTPUT_PROTOCOL = '【状态核查】先核对原文、数量和在场名单。直接输出一个状态 JSON 对象，无变化时输出 {}。';
+
 /**
  * 批量摘要提示词:一次请求覆盖连续 K 个 AI 楼,输出 floors 数组(每元素对应一楼)。
  * 用于「批量补摘」——把固定上下文(破限/设定/状态/规则)分摊到 K 楼,省 token + 减请求数。
@@ -377,6 +415,7 @@ interface BuildArgs {
   char: string;
   time: string;
   location: string;
+  locationPath?: readonly string[];
   /** 用户操控主角的当前客观档案 */
   protagonist: MemProtagonist;
   /** 当前互动局势(上一张局势卡,覆盖到该楼之前;只读参考,null=无) */
@@ -737,11 +776,11 @@ ${RULE_LIFE_DETAILS}`;
 /** 当前是否在用内置摘要模板(空=内置;等于内置默认也算内置)。 */
 export function isBuiltinSummaryPrompt(): boolean {
   const custom = apiSettings.prompts.summary.trim();
-  return !custom || custom === SUMMARY_PROMPT.trim();
+  return !custom || custom === SUMMARY_PROMPT.trim() || custom === STORY_SUMMARY_PROMPT.trim();
 }
 
 /** 内置规则与材料分别展开;自定义模板不猜测边界,只将兼容规范移到 system。 */
-export function buildSummaryPrompt(a: BuildArgs): { system: string; user: string } {
+export function buildSummaryPrompt(a: BuildArgs, task?: 'story' | 'state'): { system: string; user: string } {
   const custom = apiSettings.prompts.summary.trim();
   const macros = {
     user: a.user || '主角',
@@ -783,6 +822,26 @@ export function buildSummaryPrompt(a: BuildArgs): { system: string; user: string
     vars_block: renderVarsState(a.varsState),
     varlog_block: [a.varsMeaning.trim(), a.varsRule.trim()].filter(Boolean).join('\n\n') || '(无)',
   };
+  if (task === 'state') {
+    return {
+      system: fill(stateUpdateRaw.trim(), {
+        affinity_inner_scale: NPC_AFFINITY_LABELS.affinityInner.map((label, i) => `${i - 2}=${label}`).join('、'),
+        affinity_outer_scale: NPC_AFFINITY_LABELS.affinityOuter.map((label, i) => `${i - 2}=${label}`).join('、'),
+        state_knowledge_rules: a.knowledge ? STATE_KNOWLEDGE_RULES : '',
+        state_vars_rules: hasVars(a) ? STATE_VARS_RULES : '',
+      }).trim(),
+      user: fill(STATE_INPUT, {
+        ...macros,
+        state_location_path: a.locationPath?.length ? JSON.stringify(a.locationPath) : '(未知)',
+      }),
+    };
+  }
+  if (task === 'story') {
+    // 旧自定义模板仍可提供叙事偏好,最终输出由剧情任务协议和解析器约束。
+    const customInput = /{{\s*content\s*}}/.test(custom) ? custom : `${custom}\n\n${STORY_INPUT}`;
+    const input = isBuiltinSummaryPrompt() ? STORY_INPUT : customInput;
+    return { system: fill(STORY_RULES, macros), user: fill(input, macros) };
+  }
   if (isBuiltinSummaryPrompt()) {
     return { system: fill(SUMMARY_RULES, macros), user: fill(SUMMARY_INPUT, macros) };
   }

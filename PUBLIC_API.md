@@ -15,7 +15,7 @@
 - `at: "before"`：状态不包含目标楼，即只重放 `mesid < floor` 的摘要增量。
 - `at: "after"`：状态包含目标楼，即重放 `mesid <= floor` 的摘要增量；这是默认值。
 - 标记为番外的 `bbs_omit` 楼层始终被忽略。
-- 无效、串页或缺失的叶子摘要不会参与状态重放。
+- 状态重放使用当前页有效的楼层记忆，楼层可以先有状态增量，再生成剧情摘要。
 - 接口读取能力不依赖“柏宝书 · 记忆引擎”总开关是否开启。
 
 完整快照、历史和楼层上下文 DTO 会返回覆盖信息：
@@ -27,7 +27,7 @@ coverage: {
 }
 ```
 
-消费方不应在 `complete === false` 时把结果当作无缺口的完整记忆。`missingAiFloors` 只统计当前查询截止点之前、应有摘要但没有有效摘要的 AI 楼；番外楼不计入。
+`missingAiFloors` 统计当前查询截止点之前还缺少对应结果的 AI 楼。快照统计缺状态整理的楼层，历史统计缺剧情摘要的楼层。番外楼不计入。
 
 `getVar()` 以及 `query({ resource: "state" })` 等快捷资源只返回目标值，不附带覆盖信息。需要判断完整性时，应同时读取 `getSnapshot()`，或直接从快照中取对应字段。
 
@@ -217,12 +217,12 @@ const floor = globalThis.STBaiBaiBook.getFloor(42);
 
 console.log(floor.body);             // 按柏宝书规则清洗后的楼层正文
 console.log(floor.omitted);          // 是否番外
-console.log(floor.memory.valid);     // 是否有当前页可用摘要
+console.log(floor.memory.valid);     // 是否有当前页可用楼层记忆
 console.log(floor.memory.summary);
 console.log(floor.memory.delta);
 ```
 
-`memory.stored` 表示消息上物理存在叶子数据；`memory.valid` 才表示该叶子属于当前 swipe、未被番外规则排除并可用于查询。无效叶子的旧摘要和增量不会公开为有效结果。
+`memory.stored` 表示消息上保存了叶子数据，`memory.valid` 表示这份数据属于当前 swipe 且未被番外规则排除。若当前楼只有状态，`memory.summary` 为 `null`，`memory.delta` 仍可读取。
 
 ### 一次读取某楼完整上下文
 

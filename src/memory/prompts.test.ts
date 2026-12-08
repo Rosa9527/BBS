@@ -27,6 +27,7 @@ import {
   SUMMARY_MACROS,
   SUMMARY_OUTPUT_PROTOCOL,
   SUMMARY_PROMPT,
+  STATE_OUTPUT_PROTOCOL,
   THINKING_CHECKLIST,
 } from './prompts';
 import { START_TAG, TIME_TAG_PROMPT } from './timeTag';
@@ -69,6 +70,33 @@ const args: Parameters<typeof buildSummaryPrompt>[0] = {
 function combined(parts: ReturnType<typeof buildSummaryPrompt>): string {
   return `${parts.system}\n\n${parts.user}`;
 }
+
+describe('compact state update prompt', () => {
+  it('keeps the inventory, location and character rules independent of summary verbosity', () => {
+    const stateArgs = { ...args, locationPath: ['District', 'School'] };
+    apiSettings.verbosity = 'detailed';
+    const detailed = buildSummaryPrompt(stateArgs, 'state');
+    apiSettings.verbosity = 'concise';
+    expect(buildSummaryPrompt(stateArgs, 'state')).toEqual(detailed);
+    expect(detailed.system).toContain('add.qty 写本次新增量');
+    expect(detailed.system).toContain('update.qty 写已知剩余总量');
+    expect(detailed.system).toContain('出发未到达写在途');
+    expect(detailed.system).toContain('去向不明同时写 location:""');
+    expect(detailed.user).toContain('已知地点路径 ["District","School"]');
+    expect(STATE_OUTPUT_PROTOCOL).toContain('无变化时输出 {}');
+    expect(combined(detailed)).not.toMatch(/{{\s*[a-z_]+\s*}}/i);
+    expect(detailed.system.length + STATE_OUTPUT_PROTOCOL.length).toBeLessThan(buildSummaryPrompt(stateArgs).system.length / 2);
+  });
+
+  it('adds the optional knowledge and variable rules only when relevant', () => {
+    const off = combined(buildSummaryPrompt(args, 'state'));
+    const on = combined(buildSummaryPrompt({ ...args, knowledge: [], varsState: { count: 0 } }, 'state'));
+    expect(off).not.toContain('【了解清单规则】');
+    expect(off).not.toContain('【变量规则】');
+    expect(on).toContain('【了解清单规则】');
+    expect(on).toContain('【变量规则】');
+  });
+});
 
 describe('new built-in prompts', () => {
   it('ships the fact-preservation rules (核心集中在破限,正文不再重复携带)', () => {

@@ -305,6 +305,9 @@ export interface LeafExtra {
   id: string;
   /** 摘要正文 */
   text: string;
+  /** 各任务独立完成。缺省表示旧版的一体化叶子。 */
+  summaryReady?: boolean;
+  stateReady?: boolean;
   /** 结构化增量 */
   delta: StoredDelta;
   /** 故事内起始时间(来自正文 <bbs_start> 标签;无标签时由 AI 补) */

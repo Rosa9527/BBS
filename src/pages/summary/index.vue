@@ -679,8 +679,7 @@ async function runDeleteSelected() {
   deleting.value = true;
   try {
     const result = deleteSummarySubtrees(ids);
-    refreshInjection();
-    if (result.imported > 0) await syncHiddenNow(true);
+    await syncHiddenNow(true);
     exitSelectMode();
     const parts = [
       result.leaves ? `${result.leaves} 条摘要` : '',
@@ -724,8 +723,10 @@ function floorLabel(r: SummaryRow): string {
 
 async function onDelete(r: SummaryRow) {
   if (r.kind === 'leaf') {
-    if (!confirm('删除这条摘要?它带来的物品、计划、时间地点变化会按剩余摘要重新计算(可能回退);包含它的总结也会一并删除。原文楼层仍保持隐藏。')) return;
+    if (!confirm('删除这条剧情摘要？原文会重新显示，已整理的场景、角色等状态会保留。包含这条摘要的总结也会失效。')) return;
     if (typeof r.msgIndex === 'number') deleteLeafAt(r.msgIndex);
+    await syncHiddenNow(true);
+    return;
   } else {
     if (r.imported) {
       if (!confirm('删除这条导入历史?它接管的旧楼层会重新显示并回到待摘要状态;原世界书内容不受影响。')) return;
@@ -1097,6 +1098,7 @@ provide(SUMMARY_CTX, {
     </div>
 
     <p v-if="engineState.lastError" class="bbs-error">{{ engineState.lastError }}</p>
+    <p v-if="engineState.stateError" class="bbs-error">场景和角色整理失败。{{ engineState.stateError }}</p>
 
     <!-- 默认视图:根倒序,逐层展开由 SummaryNode 递归承载(grid 高度过渡,不脱流、无闪烁) -->
     <div v-if="!searching && !selectMode && rootNodes.length" class="bbs-summary-list">
@@ -1256,7 +1258,7 @@ provide(SUMMARY_CTX, {
     >
       将永久删除所选 {{ selectionSummary.count }} 个条目所代表的全部内容
       ({{ selectionDeleteSummary.leaves }} 条逐楼摘要、{{ selectionDeleteSummary.summaries }} 条总结)。
-      选中的总结所收纳的下层摘要也会一并删除；逐楼摘要带来的物品、计划、时间地点等状态会按剩余摘要重新计算，原文楼层仍保持隐藏。
+      选中总结所收纳的下层摘要也会删除。对应楼层恢复原文，已整理的场景、角色等状态继续保留。
       <template v-if="selectionDeleteSummary.imported">导入历史覆盖的原文楼层会重新显示。</template>
       此操作无法撤销，继续?
     </ConfirmDialog>

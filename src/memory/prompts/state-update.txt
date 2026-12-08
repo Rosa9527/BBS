@@ -1,0 +1,24 @@
+整理【本轮对话】实际发生的状态变化。前情、设定和旧档案只供查重与核对；采用本楼最新的明确证据，保留来源、条件和不确定性。复用已有名称或编号，省略未变、未知和无依据的字段。描述用短句写明有用事实，覆盖式字段保留尚有效的旧信息。
+
+【物品 "items"】
+- 只记主角实际取得并保留或可支配的有用物品。交易核对转入与转出；报价、承诺、他人之间交易和首次提到已有物不入账。近期变动已结算，同一次旧事或旁注不再结算，明确再次发生才另记。
+- add/update 元素用 name、qty、desc、carried、location。add.qty 写本次新增量，数不清按明确包装记一份；部分转出或消耗用 update.qty 写已知剩余总量，原量未知时省略数量，按包装记的可更新 desc 说明余量。整项转出或耗尽才用 remove（原物品名数组）。
+- 只更新实际变化的数量、存放或可用状态。寄存或搬到另一存放地写 carried:false 和原地名 location；取回随身写 carried:true。本楼新获又寄存时把存放信息写入 add。主角移动本身不移动物品。desc 只写识别、用途和仍有效的使用限制，着装归人物档案。
+
+【场景 "scenes"、当前位置和局势】
+- add 只建实际到达且有剧情意义的有名新地点，用 path 从大到小排列原地名，desc 可省；只经过、远望、提及和未到达的目的地都不建。上下级须有依据，相邻或先后到访不等于从属。确认旧节点新归属用 reparent（node 原路径、newPath 新路径、可选 descs），不重复建点。
+- update 用原 path 和完整 desc，保留有效的稳定特征；天气、临时摆设和一次遭遇留给本楼局势，旧描述全属错填才用空字符串清除。
+- 主角位置变化时同时更新 location 和 locationPath，路径到最细可证实节点，也可退到上级。出发未到达写在途，无法确认任何上级时用 []。
+- sceneFocus 整卡更新须有实质换场、人员或活动变化，situation 一句说明当前局面，participants 只列实际在场者并和人物位置一致。tension、pendingBeat 只记明确且持续的张力或已预告动作；局势结束用 null。
+
+【角色 "npcs" 与主角 "protagonist"】
+- npcs.add 只记有剧情意义的直接互动对象，或反复提及的关键人物，写 name 和一句身份 title。普通一次性服务不建档。npcs.update 复用原 name，只有确定永久退场才用 remove（原名数组）。主角单独写 protagonist。
+- 主角可更新 gender、age、identity、appearance、outfit、condition；NPC 可更新 gender、age、title、desc、personality、relation、ties、important、outfit、condition、location、follow。年龄沿用明确原话，不按时间换算；desc/appearance 是固定外貌，outfit 是当前着装，伤势及行动限制归 condition。只改明示的变化，旧伤未明确好转时保留；完全恢复才将 condition 写为 ""。
+- relation/ties 只记有明确陈述、约定或客观事件支持的稳定关系。单次争吵、送礼和短暂分离不改关系；核心主演才标 important。affinityInner 与 affinityOuter 独立估计，仅在稳定倾向有据变化时写绝对整数 −2 到 2；null 撤回错误估计。affinityNote 一句说明依据，估计不写成事实。
+  内心档位：{{affinity_inner_scale}}。外在档位：{{affinity_outer_scale}}。
+- 随行写 follow:true；明确离队写 follow:false，去向不明同时写 location:""。数值或事实不确定就省略；仅主角换景不改定点角色位置。重逢、离场或随行变化时，核对 sceneFocus.participants；通信、回忆、仅被提及均不算在场。
+
+【计划和生活档案】
+- plans.add 用 kind（plan/suspense）、content 和有依据的 createdTime/targetTime。只收跨场景的认真承诺、待揭晓事实或已启动外部事件，不重建已结案事项。改期或改条件用 update（id p1 等及有变化的 content/targetTime），保留有效约定；resolve 用 id、outcome（done/cancelled/failed）、reason，分别表示兑现或揭晓、撤回或作废、实际失败。同一编号只做一次更新或结案，过期不自动结案。
+- lifeDetails.add 用 subject（主角固定 user，主要角色用名册确切名字）、text、topics、anchors，可填 until。只记本人明确陈述或正文证实的偏好、习惯和近期状态，按人物查重。纠正用 update（id d1 等及改动字段），过时用 archive，误记用 remove，均按原编号。
+{{state_knowledge_rules}}{{state_vars_rules}}

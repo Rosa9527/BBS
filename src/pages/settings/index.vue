@@ -14,7 +14,7 @@ import {
   RESUMMARY_MACROS,
   RESUMMARY_PROMPT,
   SUMMARY_MACROS,
-  SUMMARY_PROMPT,
+  STORY_SUMMARY_PROMPT,
   type PromptMacro,
 } from '@/memory/prompts';
 import { TIME_TAG_PROMPT } from '@/memory/timeTag';
@@ -255,8 +255,8 @@ const PROMPT_METAS: PromptMeta[] = [
   {
     key: 'summary',
     label: '摘要提示词',
-    hint: '把单楼对话整理成结构化记忆(摘要正文 + 时间/地点/物品/计划)。',
-    builtin: SUMMARY_PROMPT,
+    hint: '提炼单楼剧情。场景、角色和其他状态由独立请求整理。',
+    builtin: STORY_SUMMARY_PROMPT,
     macros: SUMMARY_MACROS,
   },
   {
@@ -902,8 +902,8 @@ function exportPublicApiDocument() {
         <!-- 任务指派 -->
         <div class="bbs-field bbs-assign">
           <div class="bbs-assign-row">
-            <span class="bbs-field-label">摘要使用</span>
-            <BbsSelect v-model="apiSettings.assignments.summary" :options="channelOptions" class="bbs-assign-select" aria-label="摘要使用的渠道" />
+            <span class="bbs-field-label">摘要与状态整理</span>
+            <BbsSelect v-model="apiSettings.assignments.summary" :options="channelOptions" class="bbs-assign-select" aria-label="摘要与状态整理使用的渠道" />
           </div>
           <div class="bbs-assign-row">
             <span class="bbs-field-label">总结使用</span>
@@ -939,7 +939,7 @@ function exportPublicApiDocument() {
           <span class="bbs-field-label">启用自动摘要</span>
           <input v-model="apiSettings.autoSummaryEnabled" type="checkbox" class="bbs-checkbox" />
         </label>
-        <p class="bbs-field-hint">生成新回复时后台摘要旧楼。主对话立即继续，缺摘要的楼仍发送原文。</p>
+        <p class="bbs-field-hint">旧楼在后台生成剧情摘要。新回复定稿后，场景和角色一起整理。</p>
         <div class="bbs-num-row">
           <span class="bbs-field-label">字数档位</span>
           <BbsSelect v-model="apiSettings.verbosity" :options="VERBOSITY_OPTIONS" class="bbs-select-narrow" aria-label="字数档位" />

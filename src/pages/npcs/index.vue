@@ -400,7 +400,7 @@ function deleteKnow(k: MemKnowledge) {
         class="bbs-add-mini"
         type="button"
         :disabled="!hasLeaf"
-        :title="hasLeaf ? '手动添加角色' : '需先有摘要才能手动添加'"
+        :title="hasLeaf ? '手动添加角色' : '请先整理一条楼层记录'"
         @click="openComposer"
       >
         <Icon name="plus" />
@@ -431,7 +431,7 @@ function deleteKnow(k: MemKnowledge) {
           class="bbs-add-mini"
           type="button"
           :disabled="!hasLeaf"
-          :title="hasLeaf ? '手动添加生活细节' : '需先有摘要才能手动添加'"
+          :title="hasLeaf ? '手动添加生活细节' : '请先整理一条楼层记录'"
           @click="openDetailComposer"
         >
           <Icon name="plus" />
@@ -495,7 +495,7 @@ function deleteKnow(k: MemKnowledge) {
                 class="bbs-item-act"
                 type="button"
                 :disabled="!hasLeaf"
-                :title="hasLeaf ? '编辑主角当前档案' : '需先有摘要才能编辑'"
+                :title="hasLeaf ? '编辑主角当前档案' : '请先整理一条楼层记录'"
                 @click="openProtagonistEdit"
               >
                 <Icon name="edit" />

@@ -79,6 +79,7 @@ export function recomputeDerived(): void {
 
   // derivedMeta:扫 chat 收集叶子(含陈旧)
   const leaves: LeafView[] = [];
+  let hasLeaf = false;
   if (chat) {
     for (let i = 0; i < chat.length; i++) {
       const m = chat[i];
@@ -86,6 +87,8 @@ export function recomputeDerived(): void {
       const leaf = getLeaf(m);
       if (!leaf) continue;
       const valid = leafValid(m);
+      if (valid) hasLeaf = true;
+      if (leaf.summaryReady === false) continue;
       leaves.push({
         id: leaf.id,
         text: scalarText(leaf.text),
@@ -100,7 +103,7 @@ export function recomputeDerived(): void {
     }
   }
   derivedMeta.leaves = leaves;
-  derivedMeta.hasLeaf = leaves.some(l => !l.stale);
+  derivedMeta.hasLeaf = hasLeaf;
   derivedMeta.latestStoryTime = latestStoryTime(chat);
   // 待摘要楼层(AI 楼且无有效叶子),供摘要页「未摘要楼层」列表逐楼补摘
   derivedMeta.pendingFloors = chat ? pendingAiFloors(chat) : [];

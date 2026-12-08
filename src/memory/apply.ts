@@ -770,6 +770,14 @@ export function leafValid(m: STMessage | undefined): boolean {
   return leafSwipe(leaf) === msgSwipe(m);
 }
 
+export function storySummaryValid(m: STMessage | undefined): boolean {
+  return leafValid(m) && getLeaf(m)?.summaryReady !== false;
+}
+
+export function floorStateValid(m: STMessage | undefined): boolean {
+  return leafValid(m) && getLeaf(m)?.stateReady !== false;
+}
+
 /* ============ 重放引擎 ============ */
 
 /**
@@ -1994,6 +2002,7 @@ export function appendOpToLatestLeaf(op: StoredDelta): boolean {
 
   if (!changed) return false;
 
+  leaf.stateReady = true;
   // 重设 extra 引用以确保持久化带上改动
   chat[index].extra = { ...(chat[index].extra ?? {}), bbs_leaf: leaf };
 
@@ -2296,11 +2305,21 @@ export function removeScene(path: string[]): boolean {
   return appendOpToLatestLeaf({ scenes: { ops: [{ op: 'remove', path: clean }] } });
 }
 
-/** 删除某条消息上的叶子(清 extra),然后级联删坏链 + 重算 + 落盘 */
+function clearStorySummary(message: STMessage, leaf: LeafExtra): void {
+  if (leaf.stateReady === false) {
+    delete message.extra!.bbs_leaf;
+  } else {
+    leaf.text = '';
+    leaf.summaryReady = false;
+  }
+}
+
+/** 删除单楼剧情摘要,保留已整理的状态,再清理失效的总结。 */
 export function deleteLeafAt(index: number): boolean {
   const chat = getContext()?.chat;
-  if (!chat || !chat[index]?.extra?.bbs_leaf) return false;
-  delete (chat[index].extra as Record<string, unknown>).bbs_leaf;
+  const leaf = getLeaf(chat?.[index]);
+  if (!chat || !leaf || leaf.summaryReady === false) return false;
+  clearStorySummary(chat[index], leaf);
   recomputeDerived();
   pruneBrokenComps();
   scheduleLeafFlush();
@@ -2319,6 +2338,7 @@ export function editLeafAt(index: number, text: string, timeStart: string, timeE
   const leaf = getLeaf(chat?.[index]);
   if (!chat || !leaf) return false;
   leaf.text = text.trim();
+  if (leaf.text) leaf.summaryReady = true;
   const s = timeStart.trim();
   const e = timeEnd.trim();
   leaf.timeStart = s || undefined;
@@ -2351,12 +2371,14 @@ export function editLeafFull(
   const leaf = getLeaf(chat?.[index]);
   if (!chat || !leaf) return false;
   leaf.text = patch.text.trim();
+  if (leaf.text) leaf.summaryReady = true;
   const s = patch.timeStart.trim();
   const e = patch.timeEnd.trim();
   leaf.timeStart = s || undefined;
   leaf.timeEnd = e || undefined;
   leaf.timeLabel = undefined; // 起止已是权威,旧合并串作废
   const delta: StoredDelta = { ...patch.delta };
+  if (JSON.stringify(delta) !== JSON.stringify(leaf.delta)) leaf.stateReady = true;
   // 覆盖型当前时间取结束时间;两端皆空才清除(与 editLeafAt 同口径)
   if (e) delta.time = e;
   else if (s) delta.time = s;
@@ -2479,9 +2501,9 @@ export interface DeleteSummarySubtreesResult {
  *
  * 摘要页的多选只展示「代表一段历史的根节点」；若根是总结，仅删根本身会把下层摘要
  * 重新展开，无法实现「全选 → 一次清空」。因此批量删除把每个选中节点及其全部后代
- * 视作一个删除范围：压缩节点从 metadata 移除，叶子从对应消息 extra 移除。
+ * 视作一个删除范围：压缩节点从 metadata 移除，逐楼剧情摘要清空。
  *
- * 与 deleteLeafAt 一样，删叶子后会按剩余叶子重算结构化状态、清理失效祖先并防抖落盘。
+ * 与 deleteLeafAt 一样，已经整理的场景和角色等状态继续参与重放。
  */
 export function deleteSummarySubtrees(rootIds: string[]): DeleteSummarySubtreesResult {
   const roots = new Set(rootIds.filter(Boolean));
@@ -2515,8 +2537,8 @@ export function deleteSummarySubtrees(rootIds: string[]): DeleteSummarySubtreesR
   if (chat && leafIds.size) {
     for (const message of chat) {
       const leaf = getLeaf(message);
-      if (!leaf || !leafIds.has(leaf.id)) continue;
-      delete (message.extra as Record<string, unknown>).bbs_leaf;
+      if (!leaf || leaf.summaryReady === false || !leafIds.has(leaf.id)) continue;
+      clearStorySummary(message, leaf);
       leaves++;
     }
   }
@@ -2579,7 +2601,7 @@ export function pruneBrokenComps(): boolean {
   const liveLeafIds = new Set<string>();
   if (chat) {
     for (const m of chat) {
-      if (leafIntact(m)) liveLeafIds.add(getLeaf(m)!.id);
+      if (leafIntact(m) && getLeaf(m)?.summaryReady !== false) liveLeafIds.add(getLeaf(m)!.id);
     }
   }
   const byId = new Map(memory.summaries.map(s => [s.id, s]));

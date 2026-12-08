@@ -17,7 +17,7 @@ import { getContext, type STMessage } from '@/st/context';
 import { apiSettings, engineActiveHere } from '@/api/settings';
 import type { VecHit } from '@/api/baibaoku';
 import { vecSearch } from './store';
-import { getLeaf, leafValid } from '../apply';
+import { getLeaf, storySummaryValid } from '../apply';
 import { MEMORY_BRIEFING_NOTE, MEMORY_BRIEFING_END } from '../prompts';
 import { embedTexts, encodeFloat32Base64, rerankDocuments } from './embed';
 import { rewriteQuery } from './rewrite';
@@ -71,7 +71,7 @@ function windowLeafIds(chat: STMessage[]): string[] {
   const ids: string[] = [];
   for (let i = keepStart; i < chat.length; i++) {
     if (chat[i]?.extra?.bbs_omit) continue;
-    if (leafValid(chat[i])) ids.push(getLeaf(chat[i])!.id);
+    if (storySummaryValid(chat[i])) ids.push(getLeaf(chat[i])!.id);
   }
   return ids;
 }

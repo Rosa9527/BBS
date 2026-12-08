@@ -6,7 +6,7 @@ import type { STContext, STMessage } from '@/st/context';
 import * as notices from '@/st/toast';
 import { addKnowledge, deriveMemory, editNpc, finalizeDelta, removeKnowledge, updateKnowledge } from './apply';
 import { createNewChatWithCarryover } from './carryover';
-import { currentSummaryPromise, summarizeFloor } from './engine';
+import { currentSummaryPromise, organizeFloor } from './engine';
 import * as inject from './inject';
 import { applyKnowledgeOps, cleanKnowledgeOps, finalizeKnowledge, fmtKnowledgeForSummary, fmtKnowledgeInjection, knowledgeId, selectKnowledgeForSummary } from './knowledge';
 import { buildSummaryPrompt } from './prompts';
@@ -249,11 +249,11 @@ describe('了解清单:实际摘要接线', () => {
   const requestText = () => vi.mocked(client.requestViaMainApi).mock.calls[0][0].map(m => m.content).join('\n');
   it('副 API 看到清单与规则,k 序号落成稳定 id,名册外与主角的条目丢弃', async () => {
     const chat = setup();
-    await summarizeFloor(1);
+    await organizeFloor(1);
     expect(requestText()).toContain('【了解清单规则】');
     expect(requestText()).toContain('k1. 认定林舟是行商');
-    // 检查清单的盘点项随开关一起发
-    expect(requestText()).toContain('了解清单:对照「角色对主角的了解」');
+    expect(requestText()).toContain('对照「角色对主角的了解」');
+    expect(requestText()).toContain('亲见、亲闻或被明确转告');
     expect(chat[1].extra!.bbs_leaf!.delta.knowledge).toEqual([
       { op: 'update', id: knowledgeId(leafId(chat[0]), 0), text: '得知林舟其实是王子,此前一直被瞒' },
       { op: 'add', subject: '艾琳', text: '知道主角名叫林舟' },
@@ -263,7 +263,7 @@ describe('了解清单:实际摘要接线', () => {
   it('开关关闭:不发规则与清单,AI 硬给也不记,已有清单保留', async () => {
     settings.apiSettings.injection.knowledge = false;
     const chat = setup();
-    await summarizeFloor(1);
+    await organizeFloor(1);
     expect(requestText()).not.toContain('了解清单');
     expect(requestText()).not.toContain('认定林舟是行商');
     expect(chat[1].extra!.bbs_leaf!.delta.knowledge).toBeUndefined();
@@ -275,10 +275,8 @@ describe('了解清单:实际摘要接线', () => {
     second.mes = '林舟和小夏在客栈里说话。';
     useChat([message({ npcs: { add: [{ name: '艾琳', important: true }, { name: '小夏' }, { name: '舟' }] },
       knowledge: [{ op: 'add', subject: '小夏', text: '听说主角会医术' }, { op: 'add', subject: '舟', text: '听说主角是渔夫' }] }), second]);
-    vi.spyOn(client, 'requestViaMainApi').mockResolvedValue(JSON.stringify({
-      summary: '林舟和小夏闲聊。', timeStart: '2026/9/13 10:00', timeEnd: '2026/9/13 10:05',
-    }));
-    await summarizeFloor(1);
+    vi.spyOn(client, 'requestViaMainApi').mockResolvedValue('{}');
+    await organizeFloor(1);
     expect(requestText()).toContain('听说主角会医术');
     expect(requestText()).not.toContain('听说主角是渔夫');
   });

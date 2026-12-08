@@ -1,5 +1,5 @@
-import { deriveMemory, getLeaf, leafValid } from '@/memory/apply';
-import { isRealAiReply, pendingAiFloors } from '@/memory/engine';
+import { deriveMemory, getLeaf, leafValid, storySummaryValid } from '@/memory/apply';
+import { isRealAiReply, pendingAiFloors, pendingStateFloors } from '@/memory/engine';
 import {
   renderHistoryNodes,
   renderHistoryNodesWithRelative,
@@ -93,8 +93,7 @@ function resolveBefore(before: number | undefined, chatLength: number): number {
   return value;
 }
 
-function coverageAt(chat: ReturnType<typeof activeChat>['chat'], upToExclusive: number): PublicCoverage {
-  const missingAiFloors = pendingAiFloors(chat).filter(floor => floor < upToExclusive);
+function coverageFor(missingAiFloors: number[]): PublicCoverage {
   return {
     complete: missingAiFloors.length === 0,
     missingAiFloors,
@@ -131,7 +130,7 @@ export function getSnapshot(options?: SnapshotOptions): PublicSnapshot {
     revision: getPublicRevision(),
     chat: info,
     point,
-    coverage: coverageAt(chat, point.upToExclusive),
+    coverage: coverageFor(pendingStateFloors(chat, point.upToExclusive)),
     state: derived.state,
     protagonist: derived.protagonist,
     vars: derived.vars,
@@ -151,7 +150,7 @@ function buildHistoryNodeMap(
   const byId = new Map<string, ViewNode>();
   for (let i = 0; i < chat.length; i++) {
     const message = chat[i];
-    if (message?.extra?.bbs_omit || !leafValid(message)) continue;
+    if (message?.extra?.bbs_omit || !storySummaryValid(message)) continue;
     const leaf = getLeaf(message)!;
     byId.set(leaf.id, {
       id: leaf.id,
@@ -239,7 +238,7 @@ export function getHistory(options?: HistoryOptions): PublicHistory {
     revision: getPublicRevision(),
     chat: info,
     before,
-    coverage: coverageAt(chat, before),
+    coverage: coverageFor(pendingAiFloors(chat).filter(floor => floor < before)),
     text: renderHistoryNodes(selected),
     relativeText: renderHistoryNodesWithRelative(selected, latestStoryTime(chat.slice(0, before))),
     nodes: selected.map(node => historyNodeDto(node, byId)),
@@ -292,7 +291,7 @@ export function getFloor(floor: number): PublicFloor {
       stored: !!leaf,
       valid,
       id: valid ? leaf!.id : null,
-      summary: valid ? leaf!.text : null,
+      summary: valid && storySummaryValid(message) ? leaf!.text : null,
       delta: valid ? leaf!.delta : null,
       timeStart: valid ? leaf!.timeStart?.trim() || null : null,
       timeEnd: valid ? leaf!.timeEnd?.trim() || null : null,

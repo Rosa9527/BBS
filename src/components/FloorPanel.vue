@@ -21,8 +21,8 @@ import { NPC_AFFINITY_FIELDS, affinityLevelFromInput, fmtNpcAffinity } from '@/m
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import { getContext, type STMessage } from '@/st/context';
 import { toast } from '@/st/toast';
-import { getLeaf, leafValid, deleteLeafAt, editLeafFull, planContentById, describeVarOp } from '@/memory/apply';
-import { engineState, floorBackfillState, regenerateFloor, setFloorOmit, summarizeFloor } from '@/memory/engine';
+import { getLeaf, floorStateValid, storySummaryValid, deleteLeafAt, editLeafFull, planContentById, describeVarOp } from '@/memory/apply';
+import { engineState, floorBackfillState, organizeFloor, regenerateFloor, setFloorOmit, summarizeFloor, syncHiddenNow } from '@/memory/engine';
 import { derivedMeta } from '@/memory/store';
 import { ui } from '@/state/ui';
 import type { LeafExtra, StoredDelta, ItemDelta, NpcDelta, ProtagonistDelta, ConditionPatch, VarOp, JsonValue } from '@/memory/types';
@@ -55,7 +55,11 @@ const leaf = computed<LeafExtra | null>(() => {
 const valid = computed(() => {
   void props.sig.tick;
   void derivedMeta.rev;
-  return leafValid(msg.value);
+  return storySummaryValid(msg.value);
+});
+const stateReady = computed(() => {
+  void derivedMeta.rev;
+  return floorStateValid(msg.value);
 });
 const d = computed<StoredDelta | null>(() => leaf.value?.delta ?? null);
 
@@ -623,6 +627,7 @@ async function removeLeaf() {
   busy.value = true;
   try {
     deleteLeafAt(props.floor);
+    await syncHiddenNow(true);
     editKey.value = null;
     confirmingDelete.value = false;
   } finally {
@@ -660,9 +665,14 @@ async function generateMissingSummary() {
     toast(engineState.lastError, 'error');
     return;
   }
-  if (leafValid(getContext()?.chat?.[props.floor])) {
+  if (storySummaryValid(getContext()?.chat?.[props.floor])) {
     toast(`楼层 #${props.floor} 摘要已生成`, 'success');
   }
+}
+
+async function organizeMissingState() {
+  await organizeFloor(props.floor);
+  if (engineState.stateError) toast(engineState.stateError, 'error');
 }
 
 async function confirmRegenerate() {
@@ -727,6 +737,8 @@ const groups = computed(() => [
         <div class="bbs-fp-drawer-inner">
           <div class="bbs-fp-drawer-body">
             <p v-if="omit" class="bbs-fp-note">此楼已标为番外,以下数据不参与记忆;取消番外即恢复。</p>
+            <button v-else-if="!stateReady" class="bbs-btn bbs-btn-sm" type="button"
+              :disabled="engineState.stateRunning" @click="organizeMissingState">整理场景和角色</button>
 
             <template v-if="leaf">
               <!-- 时间 / 地点 chips(可点编辑) -->
@@ -893,7 +905,7 @@ const groups = computed(() => [
             <p v-else class="bbs-summary-text bbs-fp-text is-muted">此楼尚无摘要。</p>
 
             <!-- 页脚:删除整楼摘要(行内两步确认,防误触) -->
-            <div v-if="leaf && !omit" class="bbs-fp-footer">
+            <div v-if="valid && !omit" class="bbs-fp-footer">
               <template v-if="confirmingDelete">
                 <span class="bbs-fp-confirm-text">删除此楼摘要?</span>
                 <button class="bbs-fp-confirm-cancel" type="button" :disabled="busy" @click="cancelDelete">取消</button>

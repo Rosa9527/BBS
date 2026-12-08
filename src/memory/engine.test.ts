@@ -4,9 +4,10 @@ import * as settings from '@/api/settings';
 import * as context from '@/st/context';
 import type { STContext, STMessage } from '@/st/context';
 import { effectScope } from 'vue';
-import { batchBackfill, bindEngine, checkResummary, currentSummaryPromise, planBatches, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
+import { batchBackfill, bindEngine, checkResummary, currentSummaryPromise, engineState, organizeFloor, planBatches, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
 import { selectInjectionNodes } from './inject';
-import { buildBatchThinking, buildResummaryPrompt, buildSummaryThinking, RESUMMARY_THINKING_CHECKLIST, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
+import { deleteLeafAt } from './apply';
+import { buildBatchThinking, buildResummaryPrompt, RESUMMARY_THINKING_CHECKLIST, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
 
 /** 新提示词的成文顺序段落标记(替代旧 RULE_SUMMARY_COMPOSITION 常量)。 */
 const COMPOSITION_HEADING = '【摘要成文顺序】';
@@ -40,6 +41,8 @@ const summary = {
 beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(memory, createEmptyMemory());
+  engineState.lastError = '';
+  engineState.stateError = '';
   vi.spyOn(settings, 'engineActiveHere').mockReturnValue(true);
   vi.spyOn(settings, 'getChannelForTask').mockReturnValue(null);
   vi.spyOn(client, 'mainApiAvailable').mockReturnValue(true);
@@ -97,7 +100,8 @@ describe('background summaries outside the retention window', () => {
     try {
       const started = Promise.withResolvers<void>();
       const response = Promise.withResolvers<string>();
-      vi.mocked(client.requestViaMainApi).mockImplementationOnce(() => {
+      vi.mocked(client.requestViaMainApi).mockImplementation(messages => {
+        if (messages.at(-1)?.content.includes('【状态核查】')) return Promise.resolve('{}');
         started.resolve();
         return response.promise;
       });
@@ -108,7 +112,9 @@ describe('background summaries outside the retention window', () => {
       const running = startAutomaticSummary('normal');
       response.resolve(JSON.stringify(summary));
       await running;
-      expect(chat.map(floor => Boolean(floor.extra?.bbs_leaf))).toEqual([true, false, false, false]);
+      await organizeFloor(3, true);
+      expect(chat.map(floor => floor.extra?.bbs_leaf?.summaryReady)).toEqual([true, false, false, false]);
+      expect(chat.map(floor => floor.extra?.bbs_leaf?.stateReady)).toEqual([true, true, true, true]);
     } finally {
       scope.stop();
     }
@@ -252,26 +258,24 @@ describe('summary request roles', () => {
     expect(all.filter(m => m.content.includes('<nvwa_standalone_core>'))).toHaveLength(1);
     expect(all[0].content).toContain('<nvwa_standalone_core>');
     const tail = vi.mocked(client.requestViaMainApi).mock.calls[0][0].slice(-3);
-    // 了解清单默认开启,清单带上其盘点项
-    const thinking = buildSummaryThinking('User', true);
     expect(tail).toEqual([
-      { role: 'system', content: expect.stringContaining(custom ? '【柏宝书主角档案兼容协议】' : '【物品规则】') },
+      { role: 'system', content: expect.stringContaining('【摘要撰写规则】') },
       { role: 'user', content: expect.stringContaining('The first response.') },
-      { role: 'system', content: thinking },
+      { role: 'system', content: SUMMARY_OUTPUT_PROTOCOL },
     ]);
     expect(tail[0].content).not.toContain('The first response.');
     expect(tail[1].content).toContain('[M1-P1] The first response.');
     // 已取消预填充:末尾是 system 检查清单,不再有 assistant 预填充
     expect(tail.at(-1)?.role).toBe('system');
-    expect(thinking).toContain('<thinking>');
+    expect(tail[0].content).not.toContain('【物品规则】');
     expect(tail[1].content).not.toContain('═══ 【物品规则】');
     expect(tail[1].content).not.toContain(SOURCE_HINTS_HEADER);
-    expect(tail.map(m => m.content).join('\n').split(COMPOSITION_HEADING)).toHaveLength(custom ? 1 : 2);
+    expect(tail.map(m => m.content).join('\n').split(COMPOSITION_HEADING)).toHaveLength(2);
     expect(tail.map(m => m.content).join('\n').split(SUMMARY_OUTPUT_PROTOCOL)).toHaveLength(2);
     expect(chat[0].extra?.bbs_leaf?.text).toBe(summary.summary);
   });
 
-  it('stores structured changes alongside a brief audit and summary', async () => {
+  it('uses one request for scene and NPC state, and another for the story without rewriting either result', async () => {
     const chat = [message(false, {
       mes: 'User enters the stone Archive. Archivist gives User the brass vault key and agrees to meet on 2026/9/10 at 10:00.',
     })];
@@ -290,9 +294,21 @@ describe('summary request roles', () => {
       `<thinking>Key, place, contact and appointment recorded.</thinking>${JSON.stringify({ ...summary, summary: text, ...changes })}`,
     );
 
+    await organizeFloor(0);
+
+    const request = vi.mocked(client.requestViaMainApi);
+    expect(request).toHaveBeenCalledOnce();
+    expect(request.mock.calls[0][0].map(m => m.content).join('\n')).toContain('"scenes"');
+    expect(request.mock.calls[0][0].map(m => m.content).join('\n')).toContain('"npcs"');
+    expect(chat[0].extra?.bbs_leaf).toMatchObject({ text: '', delta: changes, stateReady: true, summaryReady: false });
+    await syncHiddenNow();
+    expect(chat[0].is_system).toBe(false);
+    expect(selectInjectionNodes([], chat)).toEqual([]);
+
     await summarizeFloor(0);
 
-    expect(chat[0].extra?.bbs_leaf).toMatchObject({ text, delta: changes });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(chat[0].extra?.bbs_leaf).toMatchObject({ text, delta: changes, stateReady: true, summaryReady: true });
     expect(memory.state).toMatchObject({
       location: changes.location, locationPath: changes.locationPath, sceneFocus: changes.sceneFocus,
     });
@@ -302,6 +318,50 @@ describe('summary request roles', () => {
     expect(memory.npcs).toEqual([expect.objectContaining(changes.npcs.add[0])]);
     expect(memory.plans).toEqual([expect.objectContaining(changes.plans.add[0])]);
     expect(JSON.stringify(chat[0].extra?.bbs_leaf)).not.toContain('Key, place, contact and appointment recorded.');
+    expect(deleteLeafAt(0)).toBe(true);
+    expect(chat[0].extra?.bbs_leaf).toMatchObject({ text: '', summaryReady: false, stateReady: true });
+    expect(memory.npcs).toEqual([expect.objectContaining(changes.npcs.add[0])]);
+  });
+
+  it('lets a story request finish while state is pending and ignores fields outside each request', async () => {
+    const chat = [message(true, { mes: 'The user introduces the Archivist.' }), message()];
+    useChat(chat);
+    const started = Promise.withResolvers<void>();
+    const stateResponse = Promise.withResolvers<string>();
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockImplementation(messages => {
+      if (messages.at(-1)?.content.includes('【状态核查】')) {
+        started.resolve();
+        return stateResponse.promise;
+      }
+      return Promise.resolve(JSON.stringify({ ...summary, npcs: { add: [{ name: 'Wrong character' }] } }));
+    });
+
+    const stateRun = organizeFloor(1);
+    await started.promise;
+    await summarizeFloor(1);
+    const id = chat[1].extra?.bbs_leaf?.id;
+    expect(chat[1].extra?.bbs_leaf).toMatchObject({ text: summary.summary, stateReady: false });
+    expect(memory.npcs).toEqual([]);
+
+    stateResponse.resolve(JSON.stringify({ summary: 'Wrong summary', npcs: { add: [{ name: 'Archivist' }] } }));
+    await stateRun;
+    expect(chat[1].extra?.bbs_leaf).toMatchObject({ id, text: summary.summary, stateReady: true });
+    expect(memory.npcs.map(npc => npc.name)).toEqual(['Archivist']);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends the user turn to state organization when the story summary is already present', async () => {
+    const chat = [message(true, { mes: 'The user introduces the Archivist.' }), message()];
+    useChat(chat);
+    await summarizeFloor(1);
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockResolvedValue('{}');
+
+    await organizeFloor(1);
+
+    expect(request.mock.calls[1][0].find(m => m.role === 'user')?.content).toContain('The user introduces the Archivist.');
+    expect(chat[1].extra?.bbs_leaf).toMatchObject({ text: summary.summary, stateReady: true });
   });
 
   it.each(['\n', '\r\n'])('numbers cleaned source paragraphs without changing stored chat (newline=%j)', async newline => {

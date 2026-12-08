@@ -316,7 +316,7 @@ function confirmTravel() {
         class="bbs-add-mini"
         type="button"
         :disabled="!hasLeaf"
-        :title="hasLeaf ? '手动添加地点' : '需先有摘要才能手动添加'"
+        :title="hasLeaf ? '手动添加地点' : '请先整理一条楼层记录'"
         @click="openComposer"
       >
         <Icon name="plus" />
