@@ -15,14 +15,13 @@ import type { STMessage } from '@/st/context';
 import { getContext } from '@/st/context';
 import { buildSceneLocationIndex, classifyNpcPresence, findCurrentSceneId, getLeaf, itemReachableAtScene, floorStateValid, storySummaryValid } from './apply';
 import { fmtItems, fmtPlans, fmtResolvedPlans, renderVarsState, selectRecentResolvedPlans, MEMORY_BRIEFING_NOTE, MEMORY_BRIEFING_END } from './prompts';
-import { fmtLifeDetail } from './lifeDetails';
 import { fmtKnowledgeInjection } from './knowledge';
 import { fmtNpcAffinity, fmtNpcTiesContext, NPC_AFFINITY_BRIEFING } from './npcRelations';
 import { memory } from './store';
 import { compactTimeLabel, formatRange, latestStoryTime, splitTimeLabel, timeTagPrompt } from './timeTag';
-import { relativeTimeLabel, weekdayLabel, ageDisplay, calculateRelativeDays } from './timeRel';
-import { selectViewNodes, selectLifeDetailsForInjection, type ViewNode } from './select';
-import type { LeafExtra, MemItem, MemLifeDetail, MemNpc, MemProtagonist, MemScene, MemSummary, SceneFocus } from './types';
+import { relativeTimeLabel, weekdayLabel, ageDisplay } from './timeRel';
+import { selectViewNodes, type ViewNode } from './select';
+import type { LeafExtra, MemItem, MemNpc, MemProtagonist, MemScene, MemSummary, SceneFocus } from './types';
 
 // 摘要页列表复用同一套选择逻辑,经此 re-export(纯算法在 select.ts,零依赖、可单测)
 export { selectViewNodes, type ViewNode };
@@ -66,19 +65,6 @@ function isTrackableAiMessage(m: STMessage | undefined): boolean {
   if (typeof m.mes !== 'string' || !m.mes.trim()) return false;
   if (m.extra?.bbs_hidden) return true;
   return !m.is_system;
-}
-
-/** 触发匹配的近期上下文:最近几楼正文(新旧都可,含用户楼)拼一起,截断防暴。 */
-function recentContextText(): string {
-  const chat = getContext()?.chat;
-  if (!chat?.length) return '';
-  const texts: string[] = [];
-  for (let i = chat.length - 1; i >= 0 && texts.length < 6; i--) {
-    const m = chat[i];
-    const mes = typeof m?.mes === 'string' ? m.mes.trim() : '';
-    if (mes) texts.push(mes);
-  }
-  return texts.join('\n').slice(0, 4000);
 }
 
 /**
@@ -578,16 +564,6 @@ export function buildStateInjectionText(): string {
     st.push(`[当前互动局势]\n${bits.join('\n')}`);
   }
 
-  // 生活小档案:置顶常驻 + 关键词触发的时效/沉降层。「记住 ≠ 每回合必提」——没命中就不出现。
-  // 记录始终开启(无开关);这里 injection.lifeDetails 只管「注入」。
-  if (inj.lifeDetails && memory.lifeDetails.length) {
-    const picked = selectLifeDetailsForInjection(memory.lifeDetails, recentContextText(), memory.state.time, calculateRelativeDays);
-    if (picked.length) {
-      const lines = picked.map(d => `- ${oneLine(fmtLifeDetail(d, getContext()?.name1?.trim() || '主角'))}`);
-      st.push(`[生活小档案·按人物]\n${lines.join('\n')}\n(每条仅属于姓名标明的人,不可混用给主角或其他角色;仅在与当前对话自然相关时参考,不要逐条复述或刻意提及,用不上就忽略。档案存在不代表其他角色已知这些细节,仍遵守剧情视角)`);
-    }
-  }
-
   // 主角状态自包含,不依赖场景树,独立开关。
   if (inj.protagonist) {
     const protagonistBlock = fmtProtagonistContext(memory.protagonist, getContext()?.name1 ?? '', memory.state.time);
@@ -653,7 +629,7 @@ export function buildStateInjectionText(): string {
   // 状态块在有任何有意义内容时才注入(物品/计划即使空也会有「(无)」占位,
   // 但只要存在摘要或时间/地点就值得带上整块)
   const hasProtagonist = inj.protagonist && Object.values(memory.protagonist).some(value => !!oneLine(value));
-  const hasState = memory.state.time || memory.state.location || (inj.sceneFocus && memory.state.sceneFocus) || hasProtagonist || (itemsOn && memory.items.length) || (scenesOn && memory.scenes.length) || (npcsOn && memory.npcs.length) || openPlans.length || hasVarState || (inj.lifeDetails && memory.lifeDetails.length) || !!knowledgeBlock;
+  const hasState = memory.state.time || memory.state.location || (inj.sceneFocus && memory.state.sceneFocus) || hasProtagonist || (itemsOn && memory.items.length) || (scenesOn && memory.scenes.length) || (npcsOn && memory.npcs.length) || openPlans.length || hasVarState || !!knowledgeBlock;
   if (!hasState) return '';
   // 首尾私密简报框定,避免主模型把状态快照当成要复述/输出的模板(正文后跟吐一份状态)
   return `${MEMORY_BRIEFING_NOTE}\n[当前状态]\n${st.join('\n')}\n${MEMORY_BRIEFING_END}`;

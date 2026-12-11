@@ -1,4 +1,3 @@
-import { normalizeLifeDetailText } from './lifeDetails';
 import type { KnowledgeOp, MemKnowledge } from './types';
 
 /**
@@ -8,6 +7,10 @@ import type { KnowledgeOp, MemKnowledge } from './types';
 
 function norm(s: string): string {
   return s.trim().toLowerCase();
+}
+
+function normalizedKnowledgeText(value: string): string {
+  return norm(value).replace(/[，。！？!?、；;：:\s]+$/u, '');
 }
 
 function text(v: unknown): string {
@@ -33,7 +36,7 @@ export function knowledgeId(leafId: string, opIndex: number): string {
 
 /** 同一角色的同义条目算重复;不同角色知道同一件事各记各的 */
 export function sameKnowledge(a: { subject: string; text: string }, b: { subject: string; text: string }): boolean {
-  return norm(a.subject) === norm(b.subject) && normalizeLifeDetailText(a.text) === normalizeLifeDetailText(b.text);
+  return norm(a.subject) === norm(b.subject) && normalizedKnowledgeText(a.text) === normalizedKnowledgeText(b.text);
 }
 
 /** 某角色的全部条目(名字按规范化匹配) */

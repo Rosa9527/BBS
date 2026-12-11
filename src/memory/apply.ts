@@ -1,7 +1,6 @@
 import { apiSettings } from '@/api/settings';
 import { getContext, setMessageText, type STMessage } from '@/st/context';
 import { fmtItemLogInline } from './prompts';
-import { lifeDetailSubject, mergeLifeDetailsOp, sameLifeDetail } from './lifeDetails';
 import { applyKnowledgeOps, cleanKnowledgeOps, finalizeKnowledge, knowledgeOf } from './knowledge';
 import { mergeProtagonistDelta } from './protagonist';
 import { applyNpcAffinity, cleanNpcAffinityLevel } from './npcRelations';
@@ -12,7 +11,7 @@ import { invalidateRecallCache } from './vector/cache';
 import { applyRecordTextEdits } from './recordText';
 import { applyConditionPatch, hasConditionPatchContent, stripConditionFragmentIds } from './conditionPatch';
 import { createEmptyMemory } from './types';
-import type { BaibaiMemory, ConditionPatch, ConditionPatchOp, ItemDelta, ItemLogEntry, JsonValue, LeafExtra, LifeDetailAdd, LifeDetailUpdate, MemLifeDetail, MemNpc, MemPlan, MemScene, MemSummary, NpcAffinity, NpcDelta, NpcPresence, PlanResolveItem, PlanUpdateItem, ProtagonistDelta, SceneDelta, SceneFocus, SceneOp, SceneReparent, StoredDelta, SummaryDelta, VarOp, VarTemplate, VarTier } from './types';
+import type { BaibaiMemory, ConditionPatch, ConditionPatchOp, ItemDelta, ItemLogEntry, JsonValue, LeafExtra, MemNpc, MemPlan, MemScene, MemSummary, NpcAffinity, NpcDelta, NpcPresence, PlanResolveItem, PlanUpdateItem, ProtagonistDelta, SceneDelta, SceneFocus, SceneOp, SceneReparent, StoredDelta, SummaryDelta, VarOp, VarTemplate, VarTier } from './types';
 
 // 供既有调用方继续从 apply 取在场类型;定义在 types.ts 与名册展示共用。
 export type { NpcPresence } from './types';
@@ -279,47 +278,6 @@ function cleanSceneFocus(raw: unknown): SceneFocus | null | undefined {
   return out;
 }
 
-/** 清洗生活细节 add:text 必填;topics/anchors 各留前几个短词。 */
-function cleanLifeDetailAdd(raw: unknown): LifeDetailAdd | null {
-  if (!isRecord(raw)) return null;
-  const text = optText(raw.text);
-  if (!text) return null;
-  const out: LifeDetailAdd = { text };
-  const subject = typeof raw.subject === 'string' ? raw.subject.trim() : '';
-  if (subject) out.subject = subject;
-  const topics = cleanTextList(raw.topics).slice(0, 3);
-  if (topics.length) out.topics = topics;
-  const anchors = cleanTextList(raw.anchors).slice(0, 5);
-  if (anchors.length) out.anchors = anchors;
-  const until = optText(raw.until);
-  if (until) out.until = until;
-  return out;
-}
-function cleanLifeDetailAddList(v: unknown): LifeDetailAdd[] {
-  return arr(v).map(cleanLifeDetailAdd).filter((x): x is LifeDetailAdd => !!x);
-}
-
-/** 清洗生活细节 update:稳定 id 必填;tier 仅手动 op 出现,透传合法值。 */
-function cleanLifeDetailUpdate(raw: unknown): (LifeDetailUpdate & { tier?: 'pinned' | 'active' | 'archive' }) | null {
-  if (!isRecord(raw)) return null;
-  const id = optText(raw.id);
-  if (!id) return null;
-  const out: LifeDetailUpdate & { tier?: 'pinned' | 'active' | 'archive' } = { id };
-  const subject = typeof raw.subject === 'string' ? raw.subject.trim() : '';
-  if (subject) out.subject = subject;
-  const text = optText(raw.text);
-  if (text) out.text = text;
-  if (raw.topics !== undefined) out.topics = cleanTextList(raw.topics).slice(0, 3);
-  if (raw.anchors !== undefined) out.anchors = cleanTextList(raw.anchors).slice(0, 5);
-  if (raw.until !== undefined) out.until = optText(raw.until) ?? ''; // 空串=清除时效
-  const tier = optText(raw.tier);
-  if (tier === 'pinned' || tier === 'active' || tier === 'archive') out.tier = tier;
-  return out;
-}
-function cleanLifeDetailUpdateList(v: unknown): (LifeDetailUpdate & { tier?: 'pinned' | 'active' | 'archive' })[] {
-  return arr(v).map(cleanLifeDetailUpdate).filter((x): x is LifeDetailUpdate & { tier?: 'pinned' | 'active' | 'archive' } => !!x);
-}
-
 function cleanProtagonistDelta(raw: unknown, legacyPatch = false): ProtagonistDelta | null {
   if (!isRecord(raw)) return null;
   const out: ProtagonistDelta = {};
@@ -388,6 +346,12 @@ function cleanStoredPlanUpdateList(v: unknown): PlanUpdateItem[] {
   return arr(v).map(cleanStoredPlanUpdate).filter((x): x is PlanUpdateItem => !!x);
 }
 
+/** 旧聊天数据保留原样，供楼层查询及新聊天复制时滤掉已退役的字段。 */
+export function stripRetiredDeltaFields(delta: StoredDelta): StoredDelta {
+  const { lifeDetails: _retired, ...current } = delta as StoredDelta & { lifeDetails?: unknown };
+  return current;
+}
+
 function cleanStoredDelta(raw: StoredDelta): StoredDelta {
   if (!isRecord(raw)) return {};
   const out: StoredDelta = {};
@@ -454,19 +418,6 @@ function cleanStoredDelta(raw: StoredDelta): StoredDelta {
     if (Object.keys(plans).length) out.plans = plans;
   }
 
-  if (isRecord(raw.lifeDetails)) {
-    const lifeDetails: NonNullable<StoredDelta['lifeDetails']> = {};
-    const add = cleanLifeDetailAddList(raw.lifeDetails.add);
-    const update = cleanLifeDetailUpdateList(raw.lifeDetails.update);
-    const archive = cleanTextList(raw.lifeDetails.archive, ['id', 'ref', 'detailId']);
-    const remove = cleanTextList(raw.lifeDetails.remove, ['id', 'ref', 'detailId']);
-    if (add.length) lifeDetails.add = add;
-    if (update.length) lifeDetails.update = update;
-    if (archive.length) lifeDetails.archive = archive;
-    if (remove.length) lifeDetails.remove = remove;
-    if (Object.keys(lifeDetails).length) out.lifeDetails = lifeDetails;
-  }
-
   const knowledge = cleanKnowledgeOps(raw.knowledge);
   if (knowledge.length) out.knowledge = knowledge;
 
@@ -488,11 +439,6 @@ export function npcId(name: string): string {
 /** 计划 id:产生它的叶子 id + 在该叶子 add 数组里的序号 */
 export function planId(leafId: string, addIndex: number): string {
   return `plan:${leafId}#${addIndex}`;
-}
-
-/** 生活细节 id:产生它的叶子 id + 在该叶子 add 数组里的序号(与 planId 同构) */
-export function detailId(leafId: string, addIndex: number): string {
-  return `detail:${leafId}#${addIndex}`;
 }
 
 /** 从一条 resolve 指令取稳定 plan id(兼容裸字符串旧数据) */
@@ -1487,51 +1433,6 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
     }
   }
 
-  // 生活小档案:add(去重)→ update → archive → remove。id 确定性:detail:${leafId}#序号,重放幂等
-  if (d.lifeDetails) {
-    (d.lifeDetails.add ?? []).forEach((add, i) => {
-      const text = add.text?.trim();
-      if (!text) return;
-      // 同人物的同规范化文本已存在 → 不产生重复行;但把新带的 topics/anchors/until 合并进既有条(补充信息不丢)
-      const dup = mem.lifeDetails.find(x => sameLifeDetail(x, add));
-      if (dup) {
-        if (add.topics?.length) dup.topics = add.topics.slice(0, 3);
-        if (add.anchors?.length) dup.anchors = add.anchors.slice(0, 5);
-        if (add.until?.trim()) dup.until = add.until.trim();
-        return;
-      }
-      mem.lifeDetails.push({
-        id: detailId(leaf.id, i),
-        subject: lifeDetailSubject(add),
-        text,
-        topics: (add.topics ?? []).slice(0, 3),
-        anchors: (add.anchors ?? []).slice(0, 5),
-        tier: 'active',
-        until: add.until?.trim() || undefined,
-        createdTime: logTime || undefined,
-        createdAt: t,
-      });
-    });
-    for (const upd of d.lifeDetails.update ?? []) {
-      const det = mem.lifeDetails.find(x => x.id === upd.id);
-      if (!det) continue;
-      if (upd.subject?.trim()) det.subject = upd.subject.trim();
-      if (upd.text?.trim()) det.text = upd.text.trim();
-      if (upd.topics) det.topics = upd.topics.slice(0, 3);
-      if (upd.anchors) det.anchors = upd.anchors.slice(0, 5);
-      if (upd.until !== undefined) det.until = upd.until.trim() || undefined; // 空串=清除时效
-      if (upd.tier) det.tier = upd.tier;
-    }
-    for (const id of d.lifeDetails.archive ?? []) {
-      const det = mem.lifeDetails.find(x => x.id === id);
-      if (det) det.tier = 'archive';
-    }
-    for (const id of d.lifeDetails.remove ?? []) {
-      const idx = mem.lifeDetails.findIndex(x => x.id === id);
-      if (idx >= 0) mem.lifeDetails.splice(idx, 1);
-    }
-  }
-
   // 了解清单:有序日志按原顺序施加,id 按操作序号确定,重放幂等
   if (d.knowledge?.length) applyKnowledgeOps(mem.knowledge, d.knowledge, { id: leaf.id, createdAt: t, time: logTime });
 
@@ -1548,11 +1449,11 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
 export function deriveMemory(
   chat: STMessage[] | null,
   upToExclusive?: number,
-): Pick<BaibaiMemory, 'state' | 'protagonist' | 'items' | 'plans' | 'scenes' | 'npcs' | 'itemLog' | 'lifeDetails' | 'knowledge' | 'vars'> {
+): Pick<BaibaiMemory, 'state' | 'protagonist' | 'items' | 'plans' | 'scenes' | 'npcs' | 'itemLog' | 'knowledge' | 'vars'> {
   const mem = createEmptyMemory();
   // 变量从三层合并模板起算(无 chat 也返回初始状态);seed 时展开模板里的 ST 宏({{user}} 等)
   mem.vars = expandVarMacros(mergeTemplates(memory.varTemplates));
-  if (!chat) return { state: mem.state, protagonist: mem.protagonist, items: mem.items, plans: mem.plans, scenes: mem.scenes, npcs: mem.npcs, itemLog: mem.itemLog, lifeDetails: mem.lifeDetails, knowledge: mem.knowledge, vars: mem.vars };
+  if (!chat) return { state: mem.state, protagonist: mem.protagonist, items: mem.items, plans: mem.plans, scenes: mem.scenes, npcs: mem.npcs, itemLog: mem.itemLog, knowledge: mem.knowledge, vars: mem.vars };
   const end = typeof upToExclusive === 'number' ? Math.min(upToExclusive, chat.length) : chat.length;
   for (let i = 0; i < end; i++) {
     if (chat[i]?.extra?.bbs_omit) continue; // 番外楼:不参与派生重放
@@ -1565,7 +1466,7 @@ export function deriveMemory(
   }
   // 只留最近若干条变动(注入/喂模型够用即可,省 token)
   if (mem.itemLog.length > ITEM_LOG_KEEP) mem.itemLog = mem.itemLog.slice(-ITEM_LOG_KEEP);
-  return { state: mem.state, protagonist: mem.protagonist, items: mem.items, plans: mem.plans, scenes: mem.scenes, npcs: mem.npcs, itemLog: mem.itemLog, lifeDetails: mem.lifeDetails, knowledge: mem.knowledge, vars: mem.vars };
+  return { state: mem.state, protagonist: mem.protagonist, items: mem.items, plans: mem.plans, scenes: mem.scenes, npcs: mem.npcs, itemLog: mem.itemLog, knowledge: mem.knowledge, vars: mem.vars };
 }
 
 /** 变动日志保留的最近条数(注入与喂摘要共用)。 */
@@ -1696,7 +1597,6 @@ function parseShortRef(ref: string): number | null {
 export function finalizeDelta(
   delta: SummaryDelta,
   openPlansOrdered: { id: string }[],
-  lifeDetailsOrdered: { id: string }[] = [],
   knowledge?: { shown: { id: string }[]; npcNames: string[] },
 ): StoredDelta {
   const out: StoredDelta = {};
@@ -1795,37 +1695,6 @@ export function finalizeDelta(
       if (out.length) plans.update = out;
     }
     if (Object.keys(plans).length) out.plans = plans;
-  }
-
-  if (isRecord(delta.lifeDetails)) {
-    // 短序号 d1/d2… 按「提示词里展示的当前档案顺序」翻译成稳定 id;已是 detail: 稳定 id 的原样保留
-    const resolveDetailRef = (ref: unknown): string | null => {
-      const t = namedText(ref, ['id', 'ref', 'detailId']);
-      if (!t) return null;
-      if (t.startsWith('detail:')) return t;
-      const m = t.match(/^d(\d+)$/i);
-      if (!m) return null;
-      const target = lifeDetailsOrdered[Number(m[1]) - 1];
-      return target?.id ?? null;
-    };
-    const lifeDetails: NonNullable<StoredDelta['lifeDetails']> = {};
-    const add = cleanLifeDetailAddList(delta.lifeDetails.add);
-    if (add.length) lifeDetails.add = add;
-    const update = cleanLifeDetailUpdateList(delta.lifeDetails.update)
-      .map(u => {
-        const id = resolveDetailRef(u.id);
-        // AI 路径剥离 tier:层级是手动投放控制,prompt 从未提供该字段;幻觉输出不得绕过「置顶手动专属」
-        if (!id) return null;
-        const { tier: _tier, ...rest } = u;
-        return { ...rest, id };
-      })
-      .filter((u): u is LifeDetailUpdate & { tier?: 'pinned' | 'active' | 'archive' } => !!u);
-    if (update.length) lifeDetails.update = update;
-    const archive = arr(delta.lifeDetails.archive).map(resolveDetailRef).filter((x): x is string => !!x);
-    if (archive.length) lifeDetails.archive = archive;
-    const remove = arr(delta.lifeDetails.remove).map(resolveDetailRef).filter((x): x is string => !!x);
-    if (remove.length) lifeDetails.remove = remove;
-    if (Object.keys(lifeDetails).length) out.lifeDetails = lifeDetails;
   }
 
   if (knowledge) {
@@ -2002,10 +1871,6 @@ export function appendOpToLatestLeaf(op: StoredDelta): boolean {
       (dp.remove ??= []).push(id);
     }
   }
-  const existingLifeDetails = op.lifeDetails?.add?.length
-    ? deriveMemory(chat, index).lifeDetails
-    : undefined;
-  if (mergeLifeDetailsOp(d, op.lifeDetails, { leafId: leaf.id, existingDetails: existingLifeDetails })) changed = true;
   if (op.knowledge?.length) {
     // 有序日志直接追加:重放严格按先后施加,不需要跨桶抵消
     (d.knowledge ??= []).push(...op.knowledge);
@@ -2042,23 +1907,6 @@ export function setVarsRoot(newJson: Record<string, JsonValue>): boolean {
 export function setProtagonist(patch: ProtagonistDelta): boolean {
   const clean = cleanProtagonistDelta(patch);
   return clean ? appendOpToLatestLeaf({ protagonist: clean }) : false;
-}
-
-/** 手动添加一条生活细节(挂在最新叶子;新条目进 active 层)。无有效叶子时返回 false。 */
-export function addLifeDetail(input: LifeDetailAdd): boolean {
-  const clean = cleanLifeDetailAdd(input);
-  return clean ? appendOpToLatestLeaf({ lifeDetails: { add: [clean] } }) : false;
-}
-
-/** 手动更新一条生活细节(文案/标签/时效/层级)。置顶/沉降/恢复都走这里。无有效叶子时返回 false。 */
-export function updateLifeDetail(id: string, patch: Omit<LifeDetailUpdate, 'id'> & { tier?: 'pinned' | 'active' | 'archive' }): boolean {
-  const clean = cleanLifeDetailUpdate({ ...patch, id });
-  return clean ? appendOpToLatestLeaf({ lifeDetails: { update: [clean] } }) : false;
-}
-
-/** 手动删除一条生活细节。无有效叶子时返回 false。 */
-export function removeLifeDetail(id: string): boolean {
-  return appendOpToLatestLeaf({ lifeDetails: { remove: [id] } });
 }
 
 /** 手动给某角色添一条了解(老熟人的底子靠这里补;可写反向条目,如「不知道主角是王子」)。无有效叶子时返回 false。 */
@@ -2224,11 +2072,7 @@ export function editNpc(
   if (norm(newName) !== norm(oldName)) {
     return appendOpToLatestLeaf({
       npcs: { remove: [oldName], add: [{ name: newName, ...fields }] },
-      // 改名同步归属,不改正文或稳定 id;删除角色本身则保留其历史生活档案。
-      lifeDetails: { update: memory.lifeDetails
-        .filter(d => lifeDetailSubject(d) !== 'user' && norm(lifeDetailSubject(d)) === norm(oldName))
-        .map(d => ({ id: d.id, subject: newName })) },
-      // 了解清单同理:按名字挂在角色身上,改名不跟过去就成了孤儿
+      // 了解清单按角色名归属，改名时一并更新。
       knowledge: knowledgeOf(memory.knowledge, oldName).map(k => ({ op: 'update' as const, id: k.id, subject: newName })),
     });
   }

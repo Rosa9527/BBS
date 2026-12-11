@@ -15,7 +15,6 @@
  */
 
 import { apiSettings, type Verbosity } from '@/api/settings';
-import { fmtLifeDetail } from './lifeDetails';
 import { fmtKnowledgeForSummary } from './knowledge';
 import { fmtNpcSummaryList, NPC_AFFINITY_LABELS, type NpcSummaryView } from './npcRelations';
 import { RULE_COMPLETE_TIME_ANCHOR } from './timeTag';
@@ -27,7 +26,7 @@ import resummary2Raw from './prompts/resummary2.txt?raw';
 import tasksRaw from './prompts/tasks.txt?raw';
 import builtinProtocolsRaw from './prompts/builtin-protocols.txt?raw';
 import dataWrappersRaw from './prompts/data-wrappers.txt?raw';
-import type { ItemLogEntry, JsonValue, MemKnowledge, MemLifeDetail, MemPlan, MemProtagonist, PlanOutcome, SceneFocus } from './types';
+import type { ItemLogEntry, JsonValue, MemKnowledge, MemPlan, MemProtagonist, PlanOutcome, SceneFocus } from './types';
 
 /** 按「===== NAME =====」分节解析协议文件(08)。 */
 function protocolSections(raw: string): Record<string, string> {
@@ -156,22 +155,8 @@ export const RULE_PROTAGONIST = sliceSection(SUMMARY_SPLIT.rules, '═══ 【
  */
 export const RULE_NPC_AFFINITY = sliceSection(SUMMARY_SPLIT.rules, '═══ 【内心好感与外在态度规则】', '═══ 【计划/悬念规则】');
 
-/** 互动局势卡规则(sceneFocus 字段)。截到宏行为止:其后的生活小档案等规则由各自的兼容协议另补。 */
-export const RULE_SCENE_FOCUS = sliceSection(SUMMARY_SPLIT.rules, '═══ 【互动局势卡规则】', '{{lifedetails_rule}}');
-
-/** 生活小档案规则(lifeDetails 字段)。 */
-export const RULE_LIFE_DETAILS = `═══ 【生活小档案规则】(lifeDetails 字段,极严筛选) ═══
-记录**主角及主要角色**的偏好/习惯/近期个人状态,帮写作 AI 在相关时自然贴合;不扩展到路人或一次性配角。
-【所属人物必填】每条 add 必须带 subject:主角固定写字面值 "user"(不是主角姓名),主要角色写 NPC 名册中的确切名字(含本楼按 NPC 规则新增/标记 important 的主要角色)。一条只属于一个人,多人相同习惯分开记录。text 写该人物的具体细节,展示时系统会补上姓名;把“我/他/她”解析成明确所属人物,不把说话者、被谈论者或 user 混为一人。主语不明宁可不记。
-【铁律:只认本人明确陈述、或正文明确揭示的事实】禁止从行为/语气推断偏好与内心;一次吃了煎饼不等于爱吃煎饼。引语、转述、玩笑、反讽或猜测不能直接当成该人物的真实习惯;没有可靠明文依据不记。好感与态度估计不写这里。
-【默认不记】先对照材料中的【生活小档案】按“同一人物 + 同义内容”查重,已有条目不重复 add;不同人物即使文字相同也不合并。旧条目缺 subject 仅按旧协议视为主角,不要自行改判成某个 NPC。
-【add】topics 填 1-3 个主题标签(饮食/作息/工作…),anchors 填原文可检索的关键词(香菜/项目…),供系统按相关性投放;until 填故事内到期时间表示有时效(如项目结束日),长期稳定偏好 until 留空。
-【update/archive/remove】用编号 d1、d2… 指代该列表,先核对所属人物:
-  ✦ 条目被正文明确推翻/纠正 → update 改 text;只有明确记错归属时才改 subject,省略 subject=保持原人物;
-  ✦ 时效已过/不再相关 → archive(沉降为仅触发,不是删除);
-  ✦ 记错了 → remove。拿不准不动,不能用另一个人的偏好覆盖本人的条目。
-【分工】饮食、作息等生活细节归这里;身份/外貌/当前着装/健康状态仍归 protagonist 或 npcs,不要重复记录。这里只放值得跨场景保留的细节,不是每轮流水账。
-【克制】这些细节仅作相关人物的写作参考,不是写作任务;严禁在 summary 里逐条罗列,不得把某人的习惯套给别人。`;
+/** 互动局势卡规则(sceneFocus 字段)。 */
+export const RULE_SCENE_FOCUS = sliceSection(SUMMARY_SPLIT.rules, '═══ 【互动局势卡规则】', '{{knowledge_rule}}');
 
 /** 了解清单规则(knowledge 字段)。不用 {{user}}:规则作为宏值插入,不会再展开一遍。 */
 export const RULE_KNOWLEDGE = `═══ 【了解清单规则】(knowledge 字段) ═══
@@ -261,7 +246,7 @@ const STATE_INPUT = `【主角】{{user}}  【角色】{{char}}
 - 已登场 NPC（在场标记为本楼前状态）：\n{{npcs_block}}
 - 未了结计划和悬念：\n{{plans_block}}
 - 近期已了结：\n{{resolved_plans_block}}
-{{lifedetails_block}}{{knowledge_block}}{{vars_state_block}}
+{{knowledge_block}}{{vars_state_block}}
 【本轮对话】
 {{content}}`;
 
@@ -420,8 +405,6 @@ interface BuildArgs {
   protagonist: MemProtagonist;
   /** 当前互动局势(上一张局势卡,覆盖到该楼之前;只读参考,null=无) */
   sceneFocus: SceneFocus | null;
-  /** 主角及主要角色的生活小档案(当前已记录;供人物核对、查重与 d 序号指代) */
-  lifeDetails: MemLifeDetail[];
   /** 相关角色(在场/主要/本轮点名)的了解清单,顺序即 k1/k2…;省略=功能关闭,规则/字段/材料整块不发 */
   knowledge?: MemKnowledge[];
   /** 现有物品名列表 */
@@ -657,20 +640,6 @@ export function fmtSceneFocus(f: SceneFocus | null): string {
   return `  ${bits.join(' | ')}`;
 }
 
-/** 生活小档案渲染给副 API(编号 d1/d2… 供 update/archive/remove 指代)。 */
-export function fmtLifeDetails(details: MemLifeDetail[], userName = '主角'): string {
-  if (!details.length) return '  (无)';
-  return details
-    .map((d, idx) => {
-      const tierLabel = d.tier === 'pinned' ? '置顶' : d.tier === 'archive' ? '沉降' : d.until ? `时效·至${oneLine(d.until)}` : '长期';
-      const meta: string[] = [];
-      if (d.topics.length) meta.push(`主题:${d.topics.map(oneLine).filter(Boolean).join('/')}`);
-      if (d.anchors.length) meta.push(`词:${d.anchors.map(oneLine).filter(Boolean).join('/')}`);
-      return `  d${idx + 1}. [${tierLabel}] ${oneLine(fmtLifeDetail(d, userName))}${meta.length ? ` (${meta.join(' | ')})` : ''}`;
-    })
-    .join('\n');
-}
-
 function fill(tpl: string, map: Record<string, string>): string {
   return tpl.replace(/\{\{(\w+)\}\}/g, (_, k) => map[k] ?? '');
 }
@@ -758,30 +727,19 @@ const SCENE_FOCUS_PROTOCOL_SUPPLEMENT = `【柏宝库互动局势卡兼容协议
 
 ${RULE_SCENE_FOCUS}`;
 
-/** 自定义摘要可能没提生活小档案;补充 lifeDetails 字段协议(可选字段,不破坏旧模板)。 */
-const LIFE_DETAILS_PROTOCOL_SUPPLEMENT = `【柏宝库生活小档案兼容协议】
-本协议更新旧模板的“仅主角”限制:现支持主角及主要角色,必须明确人物归属,其他事实准入门槛不变。
-最终 JSON 根对象可增加一个可选字段(没有可记的就不要输出它):
-{
-  "lifeDetails": {
-    "add": [{ "subject": "user或主要角色在NPC名册中的确切名字", "text": "该人物明说过/正文明确揭示的偏好、习惯或近期状态一句话", "topics": ["主题标签"], "anchors": ["原文关键词"], "until": "故事内到期时间(长期偏好留空,可选)" }],
-    "update": [{ "id": "d1", "subject": "明确纠正归属时才填;省略保持", "text": "纠正后的新内容(可选)" }],
-    "archive": ["d2"],
-    "remove": ["d3"]
-  }
+function summaryPromptTemplate(): string {
+  return apiSettings.prompts.summary.replace(/\{\{\s*lifedetails_(?:block|field|rule)\s*\}\}/g, '').trim();
 }
-
-${RULE_LIFE_DETAILS}`;
 
 /** 当前是否在用内置摘要模板(空=内置;等于内置默认也算内置)。 */
 export function isBuiltinSummaryPrompt(): boolean {
-  const custom = apiSettings.prompts.summary.trim();
+  const custom = summaryPromptTemplate();
   return !custom || custom === SUMMARY_PROMPT.trim() || custom === STORY_SUMMARY_PROMPT.trim();
 }
 
 /** 内置规则与材料分别展开;自定义模板不猜测边界,只将兼容规范移到 system。 */
 export function buildSummaryPrompt(a: BuildArgs, task?: 'story' | 'state'): { system: string; user: string } {
-  const custom = apiSettings.prompts.summary.trim();
+  const custom = summaryPromptTemplate();
   const macros = {
     user: a.user || '主角',
     char: a.char || '角色',
@@ -796,9 +754,6 @@ export function buildSummaryPrompt(a: BuildArgs, task?: 'story' | 'state'): { sy
     plans_block: fmtPlans(a.openPlans),
     resolved_plans_block: fmtResolvedPlans(a.resolvedPlans),
     scenefocus_block: fmtSceneFocus(a.sceneFocus),
-    lifedetails_block: `- 生活小档案(已记录,用编号 d1/d2… 指代;只读参考,勿重复记录 —— 见【生活小档案规则】):\n${fmtLifeDetails(a.lifeDetails, a.user || '主角')}\n`,
-    lifedetails_field: LIFE_DETAILS_FIELD_TMPL,
-    lifedetails_rule: `\n${RULE_LIFE_DETAILS}\n`,
     // 了解清单三处:功能关闭(未传 knowledge)时全为空串,提示词与关闭前一字不差
     knowledge_block: a.knowledge
       ? `- 角色对主角的了解(相关角色已记下的认知,用编号 k1/k2… 指代;只读参考,勿重复记录 —— 见【了解清单规则】):\n${fmtKnowledgeForSummary(a.knowledge)}\n`
@@ -848,7 +803,6 @@ export function buildSummaryPrompt(a: BuildArgs, task?: 'story' | 'state'): { sy
   const prompt = fill(custom, macros);
   // 照内置模板改的自定义模板本身就带这些节,再补就是同一规则发两遍、新旧口径并存。
   // 主角/局势卡/好感是模板正文,认带 ═══ 的标题行(材料和核心原则里「见/按【…规则】」的引用不算);
-  // 生活小档案/了解清单经宏展开,认宏——手抄进模板的旧版「仅主角」口径仍需兼容协议改写
   const supplements: string[] = [];
   if (!prompt.includes('═══ 【主角当前档案规则】')) supplements.push(PROTAGONIST_PROTOCOL_SUPPLEMENT);
   // v0.17 默认模板教的是已停用的伤情补丁(conditionPatch),只补一句更正,主角与 NPC 都管
@@ -857,7 +811,6 @@ export function buildSummaryPrompt(a: BuildArgs, task?: 'story' | 'state'): { sy
   // 查原模板而非展开后的 prompt:无时间标签时 {{time_rule}} 的正文也提到铁律名,会被误判成自带而漏补
   if (!custom.includes('【摘要时间语言铁律】')) supplements.push(RULE_ABSOLUTE_TIME_LANGUAGE);
   if (!prompt.includes('═══ 【互动局势卡规则】')) supplements.push(SCENE_FOCUS_PROTOCOL_SUPPLEMENT);
-  if (!custom.includes('{{lifedetails_rule}}')) supplements.push(LIFE_DETAILS_PROTOCOL_SUPPLEMENT);
   if (a.knowledge && !custom.includes('{{knowledge_rule}}')) supplements.push(KNOWLEDGE_PROTOCOL_SUPPLEMENT);
   if (!prompt.includes('═══ 【内心好感与外在态度规则】')) supplements.push(RULE_NPC_AFFINITY);
   // 关系线保留:自定义模板未带入时补上,保证慢热互动不在摘要/压缩里被删空(与内置模板同源)
@@ -871,7 +824,6 @@ export function buildSummaryPrompt(a: BuildArgs, task?: 'story' | 'state'): { sy
     system: fill(supplements.join('\n\n'), macros),
     user: `${prompt}\n\n【主角当前档案(本轮之前,只读参考)】\n${macros.protagonist_block}`
       + (prompt.includes(macros.npcs_block) ? '' : `\n\n【已登场NPC(本轮之前,好感估计只作基线,不重复结算)】\n${macros.npcs_block}`)
-      + (prompt.includes(macros.lifedetails_block.trim()) ? '' : `\n\n${macros.lifedetails_block}`)
       + (!a.knowledge || prompt.includes(macros.knowledge_block.trim()) ? '' : `\n\n${macros.knowledge_block}`),
   };
 }
@@ -885,16 +837,7 @@ function hasVars(a: BuildArgs): boolean {
 const VARS_FIELD_TMPL = `,
   "vars": [ { "op": "set|add|assign|remove", "path": "点/括号路径", "key": "assign/remove 用(可选)", "value": "set/assign 用(可选)", "delta": "add 用的数字(可选)" } ]`;
 
-/** 生活小档案字段的 JSON 模板片段(接在 plans 之后,故带前导逗号)。 */
-const LIFE_DETAILS_FIELD_TMPL = `,
-  "lifeDetails": {
-    "add": [{ "subject": "user或主要角色在NPC名册中的确切名字", "text": "该人物明说过/正文明确揭示的偏好、习惯或近期状态一句话", "topics": ["主题标签,1-3个"], "anchors": ["原文关键词"], "until": "故事内到期时间(长期偏好留空,可选)" }],
-    "update": [{ "id": "d1", "subject": "明确纠正归属时才填;省略保持", "text": "纠正后的新内容(可选)", "topics": ["新标签(可选,整体覆盖)"], "anchors": ["新关键词(可选,整体覆盖)"], "until": "新时效(可选;空字符串=清除)" }],
-    "archive": ["d2"],
-    "remove": ["d3"]
-  }`;
-
-/** 了解清单字段的 JSON 模板片段(带前导逗号,接在 lifeDetails 之后)。 */
+/** 了解清单字段的 JSON 模板片段(带前导逗号，接在 plans 之后)。 */
 const KNOWLEDGE_FIELD_TMPL = `,
   "knowledge": {
     "add": [{ "who": "NPC名册中的确切名字(不能是主角)", "text": "该角色本轮亲耳听到/亲眼看到/被告知的主角的一件事,一句话,开头写把握:认定/怀疑/听说/主角自称" }],

@@ -85,8 +85,8 @@ describe('了解清单:AI 输出翻译', () => {
   });
   it('未传上下文=功能关闭整段丢弃;传了则本楼新登场的角色也算名册', () => {
     const raw = { npcs: { add: [{ name: '小夏' }] }, knowledge: { add: [{ who: '小夏', text: '听说主角会医术' }] } };
-    expect(finalizeDelta(raw, [], []).knowledge).toBeUndefined();
-    expect(finalizeDelta(raw, [], [], { shown: [], npcNames: ['艾琳'] }).knowledge)
+    expect(finalizeDelta(raw, []).knowledge).toBeUndefined();
+    expect(finalizeDelta(raw, [], { shown: [], npcNames: ['艾琳'] }).knowledge)
       .toEqual([{ op: 'add', subject: '小夏', text: '听说主角会医术' }]);
   });
 });
@@ -174,7 +174,7 @@ describe('了解清单:存储与重放', () => {
 describe('了解清单:提示词与注入', () => {
   const args: Parameters<typeof buildSummaryPrompt>[0] = {
     user: '林舟', char: '艾琳', time: '', location: '', protagonist: {}, sceneFocus: null,
-    lifeDetails: [], items: [], itemLog: [], scenes: [], npcs: [{ name: '艾琳', important: true }],
+    items: [], itemLog: [], scenes: [], npcs: [{ name: '艾琳', important: true }],
     openPlans: [], resolvedPlans: [], history: '', content: '说话', hasTimeTags: true, varsState: {}, varsMeaning: '', varsRule: '',
   };
   const shown = [entry('艾琳', '认定主角是行商'), entry('小夏', '听说主角会医术', 1)];

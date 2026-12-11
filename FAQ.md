@@ -635,7 +635,6 @@ window.addEventListener('st-baibai-book:ready', () => { ... }, { once: true });
 | 设置 | 默认 | 作用 |
 |---|---|---|
 | 眼下局势 sceneFocus | 开 | 互动局势卡:局面/在场人/焦点/张力/即将发生 |
-| 生活档案 lifeDetails | 开 | 主角及主要角色的生活小档案(关键词触发注入) |
 | 主角信息 protagonist | 开 | 主角性别/年龄/身份/外貌/着装/状态 |
 | 场景信息 scenes | 开 | 当前地点+祖先链+其他地点;关闭后 NPC/物品随之不注入 |
 | NPC 名册 npcs | 开 | 在场全量、同区域从简、不在场仅名与身份;依赖场景 |

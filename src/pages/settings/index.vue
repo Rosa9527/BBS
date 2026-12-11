@@ -1011,12 +1011,6 @@ function exportPublicApiDocument() {
         <p class="bbs-field-hint">当前互动局势卡:局面、在场人、当前焦点、互动张力与即将发生之事,衔接当下场面。</p>
 
         <label class="bbs-switch-row">
-          <span class="bbs-field-label">生活档案</span>
-          <input v-model="apiSettings.injection.lifeDetails" type="checkbox" class="bbs-checkbox" :disabled="apiSettings.summaryOnlyMode" />
-        </label>
-        <p class="bbs-field-hint">控制主角及主要角色生活档案的注入。记录始终开启(AI 照常积累档案,可在角色页管理);关闭后只是不再发给主模型,重开即可恢复注入。</p>
-
-        <label class="bbs-switch-row">
           <span class="bbs-field-label">主角信息</span>
           <input v-model="apiSettings.injection.protagonist" type="checkbox" class="bbs-checkbox" :disabled="apiSettings.summaryOnlyMode" />
         </label>

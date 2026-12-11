@@ -1,4 +1,4 @@
-import { deriveMemory, getLeaf, leafValid, storySummaryValid } from '@/memory/apply';
+import { deriveMemory, getLeaf, leafValid, storySummaryValid, stripRetiredDeltaFields } from '@/memory/apply';
 import { isRealAiReply, pendingAiFloors, pendingStateFloors } from '@/memory/engine';
 import {
   renderHistoryNodes,
@@ -139,7 +139,6 @@ export function getSnapshot(options?: SnapshotOptions): PublicSnapshot {
     scenes: derived.scenes,
     npcs: derived.npcs,
     itemLog: derived.itemLog,
-    lifeDetails: derived.lifeDetails,
   });
 }
 
@@ -292,7 +291,7 @@ export function getFloor(floor: number): PublicFloor {
       valid,
       id: valid ? leaf!.id : null,
       summary: valid && storySummaryValid(message) ? leaf!.text : null,
-      delta: valid ? leaf!.delta : null,
+      delta: valid ? stripRetiredDeltaFields(leaf!.delta) : null,
       timeStart: valid ? leaf!.timeStart?.trim() || null : null,
       timeEnd: valid ? leaf!.timeEnd?.trim() || null : null,
       timeLabel: valid ? leaf!.timeLabel?.trim() || null : null,

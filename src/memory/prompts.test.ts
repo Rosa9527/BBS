@@ -52,7 +52,6 @@ const args: Parameters<typeof buildSummaryPrompt>[0] = {
   location: 'School',
   protagonist: {},
   sceneFocus: null,
-  lifeDetails: [],
   items: [],
   itemLog: [],
   scenes: [],
@@ -86,6 +85,23 @@ describe('compact state update prompt', () => {
     expect(STATE_OUTPUT_PROTOCOL).toContain('无变化时输出 {}');
     expect(combined(detailed)).not.toMatch(/{{\s*[a-z_]+\s*}}/i);
     expect(detailed.system.length + STATE_OUTPUT_PROTOCOL.length).toBeLessThan(buildSummaryPrompt(stateArgs).system.length / 2);
+  });
+
+  it('removes retired fields and instructions, including macros in saved summary templates', () => {
+    const retiredPattern = /生活小档案|lifeDetails/i;
+    for (const task of [undefined, 'story', 'state'] as const) {
+      expect(combined(buildSummaryPrompt(args, task))).not.toMatch(retiredPattern);
+    }
+    expect(THINKING_CHECKLIST).not.toMatch(retiredPattern);
+
+    apiSettings.prompts.summary = 'CUSTOM {{lifedetails_rule}} {{lifedetails_field}} {{lifedetails_block}} {{content}}';
+    const custom = combined(buildSummaryPrompt(args, 'story'));
+    expect(custom).toContain('CUSTOM');
+    expect(custom).toContain(args.content);
+    expect(custom).not.toMatch(retiredPattern);
+
+    apiSettings.prompts.summary = SUMMARY_PROMPT.replace('{{knowledge_rule}}', '{{lifedetails_rule}}{{knowledge_rule}}');
+    expect(isBuiltinSummaryPrompt()).toBe(true);
   });
 
   it('adds the optional knowledge and variable rules only when relevant', () => {
@@ -206,7 +222,7 @@ describe('new built-in prompts', () => {
     apiSettings.prompts.summary = `${SUMMARY_PROMPT}\n(自定义)`;
     const parts = buildSummaryPrompt({ ...args, knowledge: [{ id: 'know:t#0', subject: 'Character', text: '认定主角是行商', createdAt: 1 }] });
     expect(parts.system).toBe('');
-    for (const title of ['主角当前档案规则', '互动局势卡规则', '生活小档案规则', '了解清单规则', '内心好感与外在态度规则', '关系线保留', '摘要时间语言铁律']) {
+    for (const title of ['主角当前档案规则', '互动局势卡规则', '了解清单规则', '内心好感与外在态度规则', '关系线保留', '摘要时间语言铁律']) {
       expect(combined(parts).split(`═══ 【${title}】`)).toHaveLength(2);
     }
   });
@@ -253,7 +269,7 @@ describe('new built-in prompts', () => {
     // v0.17 清单漏了地点项,模型常整楼不记位置
     expect(THINKING_CHECKLIST).toContain('本楼定位');
     // 各字段盘点同样被砍过,NPC/物品常漏建漏更新、局势卡一直挂着旧场面
-    for (const item of ['主角盘点', 'NPC 盘点', '局势盘点', '物品盘点', '生活小档案盘点', '计划/悬念盘点']) expect(THINKING_CHECKLIST).toContain(item);
+    for (const item of ['主角盘点', 'NPC 盘点', '局势盘点', '物品盘点', '计划/悬念盘点']) expect(THINKING_CHECKLIST).toContain(item);
     // 只剩「核对旧计划」时,悬念揭晓了也没人结案
     expect(THINKING_CHECKLIST).toContain('旧悬念逐条过');
     // 了解清单比清单晚加,一直没有盘点项,角色得知主角私事时容易漏记;功能关闭时整项不出现

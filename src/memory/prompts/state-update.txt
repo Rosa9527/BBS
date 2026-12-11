@@ -18,7 +18,6 @@
   内心档位：{{affinity_inner_scale}}。外在档位：{{affinity_outer_scale}}。
 - 随行写 follow:true；明确离队写 follow:false，去向不明同时写 location:""。数值或事实不确定就省略；仅主角换景不改定点角色位置。重逢、离场或随行变化时，核对 sceneFocus.participants；通信、回忆、仅被提及均不算在场。
 
-【计划和生活档案】
+【计划和悬念】
 - plans.add 用 kind（plan/suspense）、content 和有依据的 createdTime/targetTime。只收跨场景的认真承诺、待揭晓事实或已启动外部事件，不重建已结案事项。改期或改条件用 update（id p1 等及有变化的 content/targetTime），保留有效约定；resolve 用 id、outcome（done/cancelled/failed）、reason，分别表示兑现或揭晓、撤回或作废、实际失败。同一编号只做一次更新或结案，过期不自动结案。
-- lifeDetails.add 用 subject（主角固定 user，主要角色用名册确切名字）、text、topics、anchors，可填 until。只记本人明确陈述或正文证实的偏好、习惯和近期状态，按人物查重。纠正用 update（id d1 等及改动字段），过时用 archive，误记用 remove，均按原编号。
 {{state_knowledge_rules}}{{state_vars_rules}}

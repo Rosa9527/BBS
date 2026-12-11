@@ -163,8 +163,6 @@ export type Verbosity = 'detailed' | 'concise';
 export interface InjectionSections {
   /** 眼下局势(sceneFocus 互动局势卡) */
   sceneFocus: boolean;
-  /** 主角及主要角色的生活细节(仅控制注入;记录始终开启,无开关——不注入时记多少都不影响正文) */
-  lifeDetails: boolean;
   /** 主角当前状态(性别/年龄/外貌/着装/状态) */
   protagonist: boolean;
   /** NPC 名册(依赖场景信息) */
@@ -345,7 +343,7 @@ function defaults(): ApiSettings {
     assignments: { summary: '', resummary: '' },
     autoSummaryEnabled: true,
     summaryOnlyMode: false,
-    injection: { sceneFocus: true, lifeDetails: true, protagonist: true, npcs: true, npcAffinity: true, items: true, scenes: true, knowledge: true },
+    injection: { sceneFocus: true, protagonist: true, npcs: true, npcAffinity: true, items: true, scenes: true, knowledge: true },
     keepRecent: 3,
     excludedChars: [],
     excludedWorldNames: [],
@@ -418,7 +416,6 @@ function normalize(raw: unknown): ApiSettings {
   const ri = ((raw as Partial<ApiSettings>).injection ?? {}) as Partial<InjectionSections>;
   merged.injection = {
     sceneFocus: typeof ri.sceneFocus === 'boolean' ? ri.sceneFocus : true,
-    lifeDetails: typeof ri.lifeDetails === 'boolean' ? ri.lifeDetails : true,
     protagonist: typeof ri.protagonist === 'boolean' ? ri.protagonist : true,
     npcs: typeof ri.npcs === 'boolean' ? ri.npcs : true,
     npcAffinity: typeof ri.npcAffinity === 'boolean' ? ri.npcAffinity : true,

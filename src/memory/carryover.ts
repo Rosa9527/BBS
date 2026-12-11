@@ -16,7 +16,7 @@
 import { getContext, getDoNewChat, setMessageText, type STMessage } from '@/st/context';
 import { toast } from '@/st/toast';
 import { apiSettings } from '@/api/settings';
-import { deriveMemory, makeLeafId, planId } from './apply';
+import { deriveMemory, makeLeafId, planId, stripRetiredDeltaFields } from './apply';
 import { resolveKeepStart } from './engine';
 import { knowledgeId } from './knowledge';
 import { refreshInjection, renderHistoryNodes, selectHistoryNodesBefore } from './inject';
@@ -67,10 +67,6 @@ function deltaHasData(delta: StoredDelta): boolean {
     delta.location ||
     delta.locationPath?.length ||
     delta.sceneFocus ||
-    delta.lifeDetails?.add?.length ||
-    delta.lifeDetails?.update?.length ||
-    delta.lifeDetails?.archive?.length ||
-    delta.lifeDetails?.remove?.length ||
     delta.knowledge?.length ||
     (delta.protagonist && Object.keys(delta.protagonist).length) ||
     delta.items?.add?.length ||
@@ -92,9 +88,8 @@ function deltaHasData(delta: StoredDelta): boolean {
   );
 }
 
-/** 把「截止窗口起点的派生状态」编码成全量 add 的 StoredDelta(种子叶子的 delta)。
- *  leafId:种子叶子的 id(生活细节的稳定 id 由它派生,需先生成)。 */
-function encodeStateAsDelta(state: ReturnType<typeof deriveMemory>, leafId: string): StoredDelta {
+/** 把「截止窗口起点的派生状态」编码成全量 add 的 StoredDelta(种子叶子的 delta)。 */
+function encodeStateAsDelta(state: ReturnType<typeof deriveMemory>): StoredDelta {
   const delta: StoredDelta = {};
   if (state.state.time) delta.time = state.state.time;
   if (state.state.location) {
@@ -107,22 +102,6 @@ function encodeStateAsDelta(state: ReturnType<typeof deriveMemory>, leafId: stri
   // 局势卡:当前场面快照一并带走(新对话从同一局面接着演)
   if (state.state.sceneFocus) {
     delta.sceneFocus = { ...state.state.sceneFocus, participants: [...state.state.sceneFocus.participants] };
-  }
-  // 生活小档案:全量带走(含沉降层——带走的是档案本身,投放层继续按 tier 工作)
-  if (state.lifeDetails.length) {
-    delta.lifeDetails = {
-      add: state.lifeDetails.map(d => ({
-        subject: d.subject,
-        text: d.text,
-        topics: [...d.topics],
-        anchors: [...d.anchors],
-        until: d.until,
-      })),
-      // 非 active 的层级用 update 恢复(pinned/archive 在种子里先以 active 落地,再逐条拨回)
-      update: state.lifeDetails
-        .map((d, i) => ({ id: `detail:${leafId}#${i}`, tier: d.tier }))
-        .filter(u => u.tier !== 'active'),
-    };
   }
   // 了解清单:全量带走,第 i 条落地为 know:种子叶#i(与下方 knowledgeIds 同序)
   if (state.knowledge.length) {
@@ -195,7 +174,6 @@ function encodeStateAsDelta(state: ReturnType<typeof deriveMemory>, leafId: stri
 /** 深拷贝一条要搬运的消息,取消隐藏、保留叶子。(导出供测试) */
 export function sanitizeCarryMessage(
   m: STMessage,
-  detailIds: ReadonlyMap<string, string>,
   planIds: ReadonlyMap<string, string>,
   knowledgeIds: ReadonlyMap<string, string> = new Map(),
 ): STMessage {
@@ -205,16 +183,11 @@ export function sanitizeCarryMessage(
     const { bbs_hidden: _h, ...rest } = clone.extra;
     clone.extra = rest;
   }
-  // 窗口前的生活条目已改挂种子叶:同步窗口内引用,否则纠正归属/修改/沉降/删除会失效。
-  const life = clone.extra?.bbs_leaf?.delta.lifeDetails;
-  if (life) {
-    for (const update of life.update ?? []) update.id = detailIds.get(update.id) ?? update.id;
-    for (const key of ['archive', 'remove'] as const) {
-      if (life[key]) life[key] = life[key].map(id => detailIds.get(id) ?? id);
-    }
-  }
-  // 未了结计划同样改挂种子叶,同理同步窗口内的了结/更新/重启/删除引用。
-  const plans = clone.extra?.bbs_leaf?.delta.plans;
+  const leaf = clone.extra?.bbs_leaf;
+  if (leaf?.delta) leaf.delta = stripRetiredDeltaFields(leaf.delta);
+
+  // 未了结计划改挂种子叶，同步窗口内的了结/更新/重启/删除引用。
+  const plans = leaf?.delta?.plans;
   if (plans) {
     const remap = (id: string) => planIds.get(id) ?? id;
     if (plans.resolve) plans.resolve = plans.resolve.map(r => typeof r === 'string' ? remap(r) : { ...r, id: remap(r.id) });
@@ -224,7 +197,7 @@ export function sanitizeCarryMessage(
     }
   }
   // 了解条目也改挂种子叶:窗口内的改写/删除引用跟着换 id
-  for (const op of clone.extra?.bbs_leaf?.delta.knowledge ?? []) {
+  for (const op of leaf?.delta?.knowledge ?? []) {
     if (op.op !== 'add') op.id = knowledgeIds.get(op.id) ?? op.id;
   }
   return clone;
@@ -248,7 +221,7 @@ export function computeCarryoverPlan(): CarryoverPlan {
   }
 
   const recap = renderHistoryNodes(selectHistoryNodesBefore(memory.summaries, chat, carryStart));
-  const seedDelta = encodeStateAsDelta(deriveMemory(chat, carryStart), 'preview');
+  const seedDelta = encodeStateAsDelta(deriveMemory(chat, carryStart));
   return {
     carryStart,
     carryCount,
@@ -291,10 +264,8 @@ export async function createNewChatWithCarryover(): Promise<boolean> {
 
   // 截止窗口起点的派生状态 → 种子叶子 delta(窗口楼层自己的叶子会继续累加,故截到窗口前避免重复)
   const stateBefore = deriveMemory(sourceChat, carryStart);
-  // 种子叶 id 先生成:生活细节的稳定 id 由「叶子id#序号」派生,编码 delta 时就要用
   const seedLeafId = makeLeafId();
-  const seedDelta = encodeStateAsDelta(stateBefore, seedLeafId);
-  const detailIds = new Map(stateBefore.lifeDetails.map((d, i) => [d.id, `detail:${seedLeafId}#${i}`]));
+  const seedDelta = encodeStateAsDelta(stateBefore);
   // 与 encodeStateAsDelta 的 plans.add 同序:第 i 个未了结计划 → 种子叶的第 i 条
   const planIds = new Map(stateBefore.plans.filter(p => p.status === 'open').map((p, i) => [p.id, planId(seedLeafId, i)]));
   const knowledgeIds = new Map(stateBefore.knowledge.map((k, i) => [k.id, knowledgeId(seedLeafId, i)]));
@@ -311,7 +282,7 @@ export async function createNewChatWithCarryover(): Promise<boolean> {
     const m = sourceChat[i];
     if (!m) continue;
     if (m.is_system && m.extra?.type) continue; // 原生系统楼不搬
-    carryMessages.push(sanitizeCarryMessage(m, detailIds, planIds, knowledgeIds));
+    carryMessages.push(sanitizeCarryMessage(m, planIds, knowledgeIds));
   }
 
   if (!mergedSummary && !carryMessages.length && !deltaHasData(seedDelta)) {

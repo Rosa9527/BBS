@@ -415,52 +415,6 @@ export interface SceneFocus {
 }
 
 /**
- * 生活小档案一条:主角或主要角色的偏好/习惯/近期个人状态。
- * 铁律:归属明确,只记本人明说过/正文明确揭示的,禁止从单次行为推断。
- * 三投放层(注入选择,不动真源):pinned 置顶常驻(≤5) / active 时效内相关才注入 / archive 沉降仅关键词触发。
- */
-export interface MemLifeDetail {
-  /** 稳定 id:detail:${leafId}#${add序号}(重放幂等、手动 op 可稳定引用) */
-  id: string;
-  /** 所属人物:user 为主角,其他值为 NPC 名册中的名字;旧数据省略视为 user。 */
-  subject?: string;
-  /** 细节正文一句话(主语由 subject 单独表示) */
-  text: string;
-  /** 主题标签(1-3 个,触发匹配用,如「饮食」「作息」) */
-  topics: string[];
-  /** 关键词锚点(原文可检索词,如「香菜」「项目」) */
-  anchors: string[];
-  /** 投放层:pinned 手动置顶 / active 默认 / archive 已沉降 */
-  tier: 'pinned' | 'active' | 'archive';
-  /** 时效:故事内到期时间(空=长期稳定) */
-  until?: string;
-  /** 记录时的故事内时间 */
-  createdTime?: string;
-  createdAt: number;
-}
-
-/** AI 侧新增生活细节(tier 由代码定为 active,置顶仅手动) */
-export interface LifeDetailAdd {
-  /** user 为主角,其他值为角色名;旧格式省略仍按主角处理。 */
-  subject?: string;
-  text: string;
-  topics?: string[];
-  anchors?: string[];
-  until?: string;
-}
-
-/** AI 侧更新生活细节(id 可为短序号 d1/d2,finalize 时翻成稳定 id) */
-export interface LifeDetailUpdate {
-  id: string;
-  /** 省略保持归属;明确纠正人物时才填,user 表示改回主角。 */
-  subject?: string;
-  text?: string;
-  topics?: string[];
-  anchors?: string[];
-  until?: string;
-}
-
-/**
  * 了解清单一条:某角色目前知道/以为的一件主角的事(防人设全知:没记的私事默认不知道)。
  * 记的是角色的认知而非真相,把握程度写进句子(认定…/怀疑…/听说…/主角自称…),被骗就照记被骗后的认知。
  */
@@ -477,7 +431,6 @@ export interface MemKnowledge {
 
 /**
  * 了解清单的存储操作:有序日志,按数组顺序重放。
- * 不学生活小档案的 add→update→remove 分桶——手动「删了再加回」按分桶顺序会被吞掉。
  */
 export type KnowledgeOp =
   | { op: 'add'; subject: string; text: string }
@@ -505,8 +458,6 @@ export interface BaibaiMemory {
   npcs: MemNpc[];
   /** 派生缓存:近期物品变动日志(重放时产出,只留最近若干条) */
   itemLog: ItemLogEntry[];
-  /** 派生缓存:主角及角色生活小档案(从叶子 delta 重放) */
-  lifeDetails: MemLifeDetail[];
   /** 派生缓存:各角色对主角的了解清单(从叶子 delta 重放) */
   knowledge: MemKnowledge[];
   /** 真源镜像:三层变量定义模板(global/char 来自 settings,chat 来自 chatMetadata) */
@@ -524,7 +475,6 @@ export function createEmptyMemory(): BaibaiMemory {
     protagonist: {},
     items: [],
     plans: [],
-    lifeDetails: [],
     knowledge: [],
     scenes: [],
     npcs: [],
@@ -707,15 +657,6 @@ export interface SummaryDelta {
     /** 同一未了结事项改期/暂缓/改条件(短 id p1/p2…);同一编号每楼只做一次 update 或 resolve */
     update?: PlanUpdateItem[];
   };
-  /** 指令型:生活小档案增删改(可选;只记主角或主要角色归属明确、明说过/明文揭示的) */
-  lifeDetails?: {
-    add?: LifeDetailAdd[];
-    update?: LifeDetailUpdate[];
-    /** 沉降为仅关键词触发(短序号 d1/d2 或稳定 id) */
-    archive?: string[];
-    /** 删除(短序号 d1/d2 或稳定 id) */
-    remove?: string[];
-  };
   /** 指令型:了解清单增删改(可选;只记角色亲耳听到/亲眼看到/听人说的主角的事) */
   knowledge?: {
     add?: { who: string; text: string }[];
@@ -782,17 +723,8 @@ export interface StoredDelta {
     /** 内部/手动:重新开启已了结 plan(稳定 id) */
     reopen?: string[];
   };
-  /** 自定义变量:本楼的路径命令序列(按顺序 fold 到 JSON 状态)。AI 与手动共用。 */
-  lifeDetails?: {
-    add?: LifeDetailAdd[];
-    /** update 带 tier:手动置顶/恢复操作用(AI 不出 tier) */
-    update?: (LifeDetailUpdate & { tier?: 'pinned' | 'active' | 'archive' })[];
-    /** 沉降为仅关键词触发(稳定 id) */
-    archive?: string[];
-    /** 删除(稳定 id) */
-    remove?: string[];
-  };
   /** 了解清单:按顺序施加的操作日志(AI 与手动共用) */
   knowledge?: KnowledgeOp[];
+  /** 自定义变量:本楼的路径命令序列(按顺序 fold 到 JSON 状态)。AI 与手动共用。 */
   varOps?: VarOp[];
 }

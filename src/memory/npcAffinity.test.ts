@@ -247,7 +247,7 @@ describe('名册在场标记渲染', () => {
 
 const promptArgs: Parameters<typeof buildSummaryPrompt>[0] = {
   user: 'User', char: 'Character', time: '', location: '', protagonist: {}, sceneFocus: null,
-  lifeDetails: [], items: [], itemLog: [], scenes: [], npcs: [initial], openPlans: [], resolvedPlans: [],
+  items: [], itemLog: [], scenes: [], npcs: [initial], openPlans: [], resolvedPlans: [],
   history: '先前事实', content: '这次只是普通交谈', hasTimeTags: true, varsState: {}, varsMeaning: '', varsRule: '',
 };
 describe('摘要与主对话的提示词边界', () => {

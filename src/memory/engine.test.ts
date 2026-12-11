@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as client from '@/api/client';
 import * as settings from '@/api/settings';
 import * as context from '@/st/context';
+import { getFloor, getSnapshot } from '@/public/query';
 import type { STContext, STMessage } from '@/st/context';
 import { effectScope } from 'vue';
 import { batchBackfill, bindEngine, checkResummary, compactRecordText, currentSummaryPromise, engineState, isRealAiReply, organizeFloor, planBatches, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
-import { selectInjectionNodes } from './inject';
+import { buildStateInjectionText, selectInjectionNodes } from './inject';
 import { appendOpToLatestLeaf, deleteLeafAt, deriveMemory } from './apply';
 import { buildBatchThinking, buildResummaryPrompt, RESUMMARY_THINKING_CHECKLIST, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
 
@@ -401,6 +402,35 @@ describe('summary request roles', () => {
     expect(deleteLeafAt(0)).toBe(true);
     expect(chat[0].extra?.bbs_leaf).toMatchObject({ text: '', summaryReady: false, stateReady: true });
     expect(memory.npcs).toEqual([expect.objectContaining(changes.npcs.add[0])]);
+  });
+
+  it('ignores retired profile entries from old chats and from model output', async () => {
+    const oldDetail = 'The archivist only drinks unsweetened tea.';
+    const oldDelta = {
+      lifeDetails: { add: [{ subject: 'Archivist', text: oldDetail }] },
+      npcs: { add: [{ name: 'Archivist', title: 'Keeper of the archive' }] },
+    };
+    const chat = [message(false, { extra: { bbs_leaf: { ...leaf(), delta: oldDelta } } }), message()];
+    useChat(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockResolvedValue(JSON.stringify({
+      lifeDetails: { add: [{ subject: 'Archivist', text: 'Another retired entry.' }] },
+      items: { add: [{ name: 'Key', qty: 1 }] },
+    }));
+
+    await organizeFloor(1);
+
+    expect(request).toHaveBeenCalledOnce();
+    const payload = request.mock.calls[0][0].map(m => m.content).join('\n');
+    expect(payload).toContain('Keeper of the archive');
+    expect(payload).not.toContain(oldDetail);
+    expect(payload).not.toMatch(/生活小档案|lifeDetails/i);
+    expect(chat[1].extra?.bbs_leaf?.delta).not.toHaveProperty('lifeDetails');
+    expect(buildStateInjectionText()).not.toContain(oldDetail);
+    expect(getSnapshot()).toMatchObject({ items: [{ name: 'Key', qty: 1 }], npcs: [{ name: 'Archivist' }] });
+    expect(getSnapshot()).not.toHaveProperty('lifeDetails');
+    expect(getFloor(0).memory.delta).toEqual({ npcs: oldDelta.npcs });
+    expect(chat[0].extra?.bbs_leaf?.delta).toHaveProperty('lifeDetails.add.0.text', oldDetail);
   });
 
   it('lets a story request finish while state is pending and ignores fields outside each request', async () => {

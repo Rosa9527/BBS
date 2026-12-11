@@ -945,7 +945,7 @@ function saveFloorState(
   const timeStart = tag.start || leaf.timeStart;
   const timeEnd = tag.end || leaf.timeEnd;
   const stored = finalizeDelta({ ...result, time: timeEnd }, stateBefore.plans.filter(p => p.status === 'open'),
-    stateBefore.lifeDetails, knowledgeShown && { shown: knowledgeShown, npcNames: stateBefore.npcs.map(n => n.name) });
+    knowledgeShown && { shown: knowledgeShown, npcNames: stateBefore.npcs.map(n => n.name) });
   const delta: StoredDelta = { ...leaf.delta, ...stored };
   message.extra = {
     ...message.extra,
@@ -1013,7 +1013,6 @@ async function requestFloorMemory(
     location: stateBefore.state.location,
     locationPath: stateBefore.state.locationPath ?? undefined,
     sceneFocus: stateBefore.state.sceneFocus,
-    lifeDetails: stateBefore.lifeDetails,
     knowledge: knowledgeShown,
     protagonist: stateBefore.protagonist,
     items: stateBefore.items.map(i => ({ name: i.name, qty: i.qty, desc: i.desc, carried: i.carried, location: i.location })),
@@ -1056,7 +1055,7 @@ async function requestFloorMemory(
       throw new Error('剧情摘要缺少 summary 正文');
     }
     if (task === 'state' && Object.keys(parsed).length && !Object.keys(parsed).some(key =>
-      ['location', 'locationPath', 'sceneFocus', 'protagonist', 'items', 'scenes', 'npcs', 'plans', 'lifeDetails', 'knowledge', 'vars'].includes(key)
+      ['location', 'locationPath', 'sceneFocus', 'protagonist', 'items', 'scenes', 'npcs', 'plans', 'knowledge', 'vars'].includes(key)
     )) {
       throw new Error('场景与角色整理缺少状态字段');
     }
