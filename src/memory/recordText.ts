@@ -17,10 +17,18 @@ export interface RecordTextEntry {
   fields: Record<string, string>;
 }
 
-function textFields(record: object, kind: RecordTextKind): Record<string, string> {
+export function textFields(record: object, kind: RecordTextKind): Record<string, string> {
   return Object.fromEntries(Object.entries(record).filter(([key, value]) =>
     (editableFields[kind] as readonly string[]).includes(key) && typeof value === 'string' && value.trim(),
   ));
+}
+
+export function profileText(mem: Records, id: string): RecordTextEntry | undefined {
+  if (id === 'protagonist') {
+    return { kind: 'protagonist', id, name: '主角', fields: textFields(mem.protagonist, 'protagonist') };
+  }
+  const npc = mem.npcs.find(n => n.id === id);
+  if (npc) return { kind: 'npcs', id, name: npc.name, fields: textFields(npc, 'npcs') };
 }
 
 export function collectRecordText(mem: Records, category: RecordTextCategory): RecordTextEntry[] {
@@ -44,10 +52,12 @@ export function applyRecordTextEdits(mem: Records, edits: RecordTextEdit[]): voi
     for (const field of editableFields[edit.kind]) {
       const change = edit.fields?.[field];
       if (typeof change?.before !== 'string' || typeof change.after !== 'string') continue;
-      const shortened = change.after.trim();
-      if (shortened && shortened.length < change.before.trim().length && Reflect.get(record, field) === change.before) {
-        Object.assign(record, { [field]: shortened });
-      }
+      if (Reflect.get(record, field) !== change.before) continue;
+      const after = change.after.trim();
+      const correction = edit.correction === true && (edit.kind === 'npcs' || edit.kind === 'protagonist');
+      if (!correction && (!after || after.length >= change.before.trim().length)) continue;
+      if (after) Object.assign(record, { [field]: after });
+      else Reflect.deleteProperty(record, field);
     }
   }
 }

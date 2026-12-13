@@ -5,7 +5,7 @@ import * as context from '@/st/context';
 import { getFloor, getSnapshot } from '@/public/query';
 import type { STContext, STMessage } from '@/st/context';
 import { effectScope } from 'vue';
-import { batchBackfill, bindEngine, checkResummary, compactRecordText, currentSummaryPromise, engineState, isRealAiReply, organizeFloor, planBatches, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
+import { batchBackfill, bindEngine, checkResummary, compactRecordText, currentSummaryPromise, engineState, isRealAiReply, organizeFloor, planBatches, proposeProfileCorrection, startAutomaticSummary, summarizeFloor, summarizeSelected, syncHiddenNow } from './engine';
 import { buildStateInjectionText, selectInjectionNodes } from './inject';
 import { appendOpToLatestLeaf, deleteLeafAt, deriveMemory } from './apply';
 import { buildBatchThinking, buildResummaryPrompt, RESUMMARY_THINKING_CHECKLIST, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
@@ -73,6 +73,61 @@ function useChat(chat: STMessage[]) {
 }
 
 describe('AI compaction of existing records', () => {
+  it('reviews one NPC, applies only checked text fields and replays explicit clears', async () => {
+    const npc = {
+      name: '阿澜', title: '归雁客栈的掌柜', age: '28', relation: '总喊主角哥哥，昨日送药',
+      ties: '小林之姊', condition: '左臂骨折，三周内禁止负重', follow: true, affinityInner: 1 as const,
+    };
+    const source = { ...leaf(), delta: {
+      protagonist: { identity: '主角独有身份' },
+      npcs: { add: [{ name: '旅人', title: '同行商人' }, npc] },
+    } };
+    const chat = [message(false, { extra: { bbs_leaf: source } })];
+    useChat(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockResolvedValue(JSON.stringify({ fields: {
+      title: '客栈掌柜', relation: '', ties: '小林的姐姐', age: '18', condition: null, outfit: '红衣', follow: false,
+    } }));
+    const before = deriveMemory(chat);
+    const preview = await proposeProfileCorrection(before.npcs[1].id);
+
+    expect(request).toHaveBeenCalledOnce();
+    const [system, user] = request.mock.calls[0][0];
+    expect(system.content).toContain('不能凭称呼');
+    expect(JSON.parse(user.content)).toEqual({ name: npc.name, fields: {
+      title: npc.title, relation: npc.relation, ties: npc.ties, condition: npc.condition,
+    } });
+    expect(Object.keys(preview.fields).sort()).toEqual(['relation', 'ties', 'title']);
+    expect(deriveMemory(chat)).toEqual(before);
+    preview.apply(['relation', 'ties']);
+    const after = deriveMemory(JSON.parse(JSON.stringify(chat)));
+    expect(after.npcs[0]).toEqual(before.npcs[0]);
+    expect(after.protagonist).toEqual(before.protagonist);
+    expect(after.npcs[1]).toEqual({ ...before.npcs[1], relation: undefined, ties: '小林的姐姐' });
+    expect(memory.npcs[1].relation).toBeUndefined();
+    expect(chat[0].extra?.bbs_leaf?.delta).toEqual(source.delta);
+  });
+
+  it('protects the protagonist from stale corrections and cross-chat saves', async () => {
+    const source = { ...leaf(), delta: { protagonist: { identity: '守在城门的守卫', appearance: '一头长发' } } };
+    const chat = [message(false, { extra: { bbs_leaf: source } })];
+    useChat(chat);
+    const request = vi.mocked(client.requestViaMainApi);
+    request.mockResolvedValue(JSON.stringify({ fields: { identity: '城门守卫', appearance: '长发', relation: '同伴' } }));
+    const preview = await proposeProfileCorrection('protagonist');
+    expect(preview.fields).not.toHaveProperty('relation');
+    appendOpToLatestLeaf({ protagonist: { identity: '巡夜人' } });
+    expect(() => preview.apply(['identity'])).toThrow('档案已变动');
+    expect(deriveMemory(chat).protagonist.identity).toBe('巡夜人');
+    preview.apply(['appearance']);
+    expect(deriveMemory(chat).protagonist.appearance).toBe('长发');
+
+    const next = await proposeProfileCorrection('protagonist');
+    useChat([message()]);
+    expect(() => next.apply(['identity'])).toThrow('聊天已切换');
+    expect(deriveMemory(chat).protagonist.identity).toBe('巡夜人');
+  });
+
   it('sends only the selected category and preserves item quantities, storage and the inventory log', async () => {
     const item = { name: '钥匙', desc: '这是一把用来打开北门的铜钥匙。', qty: 2, carried: false, location: '库房' };
     const source = { ...leaf(), delta: {

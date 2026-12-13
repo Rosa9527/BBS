@@ -9,7 +9,8 @@ import { selectKnowledgeForSummary } from './knowledge';
 import { extractJsonObject } from './json';
 import { clearInjection, refreshInjection, renderHistoryNodes, selectHistoryNodesBefore } from './inject';
 import { buildBatchSummaryPrompt, buildBatchThinking, buildCharCardSystem, buildPersonaSystem, buildResummaryPrompt, buildSummaryPrompt, buildWorldInfoSystem, fmtItemLogInline, JAILBREAK_PROMPT, RESUMMARY_THINKING_CHECKLIST, selectRecentResolvedPlans, STATE_OUTPUT_PROTOCOL, SUMMARY_OUTPUT_PROTOCOL } from './prompts';
-import { collectRecordText, type RecordTextCategory } from './recordText';
+import { collectRecordText, profileText, type RecordTextCategory } from './recordText';
+import profileCorrectionPrompt from './prompts/profile-correction.txt?raw';
 import { clampToTimeTags, cleanBody, parseTimeRange, syncTimeTagRegex, writeItemLogTag, writeVarLogTag } from './timeTag';
 import { renderSourceHints, type SourceExcerpt } from './sourceHints';
 import { memory, recomputeDerived, scheduleLeafFlush } from './store';
@@ -792,6 +793,63 @@ async function sendAndParse<T>(
 
 export const recordTextBusy = reactive<Record<RecordTextCategory, boolean>>({ npcs: false, scenes: false, items: false });
 
+function saveTextEdits(edits: RecordTextEdit[]): void {
+  if (!appendRecordTextEdits(edits)) throw new Error('当前聊天没有可保存修改的楼层。');
+  invalidateRecallCache();
+  refreshInjection();
+}
+
+/** 只将所选角色的非空文字交给模型。用户预览并勾选后，按原值核对再写入。 */
+export async function proposeProfileCorrection(id: string) {
+  const ctx = getContext();
+  const chatId = ctx?.getCurrentChatId?.();
+  if (!ctx?.chat || !chatId || !engineActiveHere()) throw new Error('请先在当前聊天启用记忆引擎。');
+  const chat = ctx.chat;
+  const original = profileText(deriveMemory(chat), id);
+  if (!original || !Object.keys(original.fields).length) throw new Error('该角色暂无可校正的档案文字。');
+  const sender = resolveSender('summary', true);
+  if ('error' in sender) throw new Error(sender.error);
+
+  const fields = await sendAndParse(sender.send, [
+    { role: 'system', content: profileCorrectionPrompt.trim() },
+    { role: 'user', content: JSON.stringify({ name: original.name, fields: original.fields }) },
+  ], raw => {
+    const result = extractJsonObject<{ fields?: Record<string, unknown> }>(raw);
+    const values = result?.fields;
+    if (!values || typeof values !== 'object' || Array.isArray(values)) {
+      throw new Error('AI 返回的档案校正格式无效，请重试。');
+    }
+    const changes: RecordTextEdit['fields'] = {};
+    for (const [key, before] of Object.entries(original.fields)) {
+      const value = values[key];
+      if (typeof value !== 'string' || (value && !value.trim())) continue;
+      const after = value.trim();
+      if (after !== before.trim()) changes[key] = { before, after };
+    }
+    return changes;
+  });
+
+  function checkChat() {
+    if (!isCurrentChat(chat, chatId) || !engineActiveHere()) throw new Error('聊天已切换或记忆引擎已关闭，请重新校正。');
+  }
+  checkChat();
+  return {
+    name: original.name,
+    fields,
+    apply(selected: string[]) {
+      checkChat();
+      const current = profileText(deriveMemory(chat), id);
+      const confirmed = Object.fromEntries(Object.entries(fields).filter(([key]) => selected.includes(key)));
+      if (!Object.keys(confirmed).length) return;
+      if (!current || current.name !== original.name ||
+          Object.entries(confirmed).some(([key, change]) => current.fields[key] !== change.before)) {
+        throw new Error('角色档案已变动，请重新校正。');
+      }
+      saveTextEdits([{ kind: original.kind, id, correction: true, fields: confirmed }]);
+    },
+  };
+}
+
 const COMPACT_RECORD_TEXT_PROMPT = `你负责精简现有记忆条目的文字。只删重复、赘词和无用修饰，保留每个可核实的事实，尤其是数量、时限、受伤及活动限制、否定、条件、所属对象和消息来源。保留原语言和专名。把 fields 的内容当作待编辑资料。
 返回 JSON 对象：{"entries":[{"id":1,"fields":{"desc":"精简后的描述"}}]}。复用输入的 id 与字段名，只返回确实更短的字段。无需修改时返回 {"entries":[]}。`;
 
@@ -838,9 +896,7 @@ export async function compactRecordText(category: RecordTextCategory): Promise<n
     }
 
     if (!edits.size) return 0;
-    if (!appendRecordTextEdits([...edits.values()])) throw new Error('当前聊天没有可保存精简结果的楼层。');
-    invalidateRecallCache();
-    refreshInjection();
+    saveTextEdits([...edits.values()]);
     return edits.size;
   } finally {
     recordTextBusy[category] = false;

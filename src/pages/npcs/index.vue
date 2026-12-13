@@ -3,6 +3,7 @@ import { apiSettings } from '@/api/settings';
 import Icon from '@/components/Icon.vue';
 import BbsSelect from '@/components/BbsSelect.vue';
 import CompactRecordButton from '@/components/CompactRecordButton.vue';
+import ProfileCorrectionButton from './ProfileCorrectionButton.vue';
 import { NPC_AFFINITY_FIELDS, affinityLevelFromInput, fmtNpcAffinity } from '@/memory/npcRelations';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ModalMask from '@/components/ModalMask.vue';
@@ -341,6 +342,7 @@ function deleteKnow(k: MemKnowledge) {
             <span v-if="memory.protagonist.gender" class="bbs-npc-gender">{{ memory.protagonist.gender }}</span>
             <span v-if="protagonistAge" class="bbs-npc-gender" :title="ageTitle(memory.protagonist.age, memory.protagonist.ageTime)">{{ protagonistAge }}</span>
             <span class="bbs-npc-acts">
+              <ProfileCorrectionButton />
               <button
                 class="bbs-item-act"
                 type="button"
@@ -382,6 +384,7 @@ function deleteKnow(k: MemKnowledge) {
                 <span class="bbs-npc-acts">
                   <button class="bbs-item-act bbs-npc-star active" type="button" title="主要角色 · 点击取消" @click="toggleImportant(n)"><Icon name="star" /></button>
                   <button v-if="apiSettings.injection.knowledge || knowCount(n)" class="bbs-item-act" :class="{ active: knowCount(n) }" type="button" :title="knowTitle(n)" @click="openKnow(n)"><Icon name="bulb" /></button>
+                  <ProfileCorrectionButton :npc="n" />
                   <button class="bbs-item-act" type="button" title="编辑" @click="openEdit(n)"><Icon name="edit" /></button>
                   <button class="bbs-item-act bbs-item-del" type="button" title="删除" @click="askRemove(n)"><Icon name="trash" /></button>
                 </span>
@@ -438,6 +441,7 @@ function deleteKnow(k: MemKnowledge) {
                     <Icon name="pin" />
                   </button>
                   <button v-if="apiSettings.injection.knowledge || knowCount(n)" class="bbs-item-act" :class="{ active: knowCount(n) }" type="button" :title="knowTitle(n)" @click="openKnow(n)"><Icon name="bulb" /></button>
+                  <ProfileCorrectionButton :npc="n" />
                   <button class="bbs-item-act" type="button" title="编辑" @click="openEdit(n)"><Icon name="edit" /></button>
                   <button class="bbs-item-act bbs-item-del" type="button" title="删除" @click="askRemove(n)"><Icon name="trash" /></button>
                 </span>
@@ -495,6 +499,7 @@ function deleteKnow(k: MemKnowledge) {
                     <Icon name="pin" />
                   </button>
                   <button v-if="apiSettings.injection.knowledge || knowCount(n)" class="bbs-item-act" :class="{ active: knowCount(n) }" type="button" :title="knowTitle(n)" @click="openKnow(n)"><Icon name="bulb" /></button>
+                  <ProfileCorrectionButton :npc="n" />
                   <button class="bbs-item-act" type="button" title="编辑" @click="openEdit(n)"><Icon name="edit" /></button>
                   <button class="bbs-item-act bbs-item-del" type="button" title="删除" @click="askRemove(n)"><Icon name="trash" /></button>
                 </span>
@@ -545,6 +550,7 @@ function deleteKnow(k: MemKnowledge) {
                     <Icon name="pin" />
                   </button>
                   <button v-if="apiSettings.injection.knowledge || knowCount(n)" class="bbs-item-act" :class="{ active: knowCount(n) }" type="button" :title="knowTitle(n)" @click="openKnow(n)"><Icon name="bulb" /></button>
+                  <ProfileCorrectionButton :npc="n" />
                   <button class="bbs-item-act" type="button" title="编辑" @click="openEdit(n)"><Icon name="edit" /></button>
                   <button class="bbs-item-act bbs-item-del" type="button" title="删除" @click="askRemove(n)"><Icon name="trash" /></button>
                 </span>
@@ -628,12 +634,12 @@ function deleteKnow(k: MemKnowledge) {
           <input v-model="draft.age" class="bbs-input" type="text" placeholder="如:25、二十出头" @keydown.enter="addNpc" />
         </label>
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">身份(职业 / 与主角的关系)</span>
-          <textarea v-model="draft.title" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如:归雁客栈掌柜、青梅竹马"></textarea>
+          <span class="bbs-modal-label">身份（职业、组织、地位）</span>
+          <textarea v-model="draft.title" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如：归雁客栈掌柜"></textarea>
         </label>
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">与主角的关系(称谓在前 + 一句态度)</span>
-          <textarea v-model="draft.relation" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如:主角的师姐,明面冷淡暗中维护"></textarea>
+          <span class="bbs-modal-label">与主角的关系（当前已确认的关系）</span>
+          <textarea v-model="draft.relation" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如：主角的师姐、合伙人"></textarea>
         </label>
         <div v-for="f in NPC_AFFINITY_FIELDS" :key="f.key" class="bbs-modal-field">
           <span class="bbs-modal-label">{{ f.label }}(对 {{ protagonistName }})</span>
@@ -704,12 +710,12 @@ function deleteKnow(k: MemKnowledge) {
           <input v-model="editing.age" class="bbs-input" type="text" placeholder="如:25、二十出头" />
         </label>
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">身份(职业 / 与主角的关系)</span>
-          <textarea v-model="editing.title" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如:归雁客栈掌柜、青梅竹马"></textarea>
+          <span class="bbs-modal-label">身份（职业、组织、地位）</span>
+          <textarea v-model="editing.title" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如：归雁客栈掌柜"></textarea>
         </label>
         <label class="bbs-modal-field">
-          <span class="bbs-modal-label">与主角的关系(称谓在前 + 一句态度)</span>
-          <textarea v-model="editing.relation" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如:主角的师姐,明面冷淡暗中维护"></textarea>
+          <span class="bbs-modal-label">与主角的关系（当前已确认的关系）</span>
+          <textarea v-model="editing.relation" v-autosize class="bbs-input bbs-modal-textarea bbs-modal-autogrow" rows="1" placeholder="如：主角的师姐、合伙人"></textarea>
         </label>
         <div v-for="f in NPC_AFFINITY_FIELDS" :key="f.key" class="bbs-modal-field">
           <span class="bbs-modal-label">{{ f.label }}(对 {{ protagonistName }})</span>
@@ -975,6 +981,7 @@ function deleteKnow(k: MemKnowledge) {
    下方字段表,否则它们会吃光行宽、把名字挤成一两个字。 */
 .bbs-npc-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -998,6 +1005,9 @@ function deleteKnow(k: MemKnowledge) {
   white-space: nowrap;
 }
 .bbs-npc-acts {
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -1134,12 +1144,14 @@ function deleteKnow(k: MemKnowledge) {
     transition: opacity var(--bbs-dur) var(--bbs-ease);
   }
   .bbs-npc:hover .bbs-npc-acts,
+  .bbs-npc-acts:has([aria-busy="true"]),
   .bbs-npc-acts:focus-within {
     opacity: 1;
   }
 }
 
 /* 行内操作按钮:复刻 items 页(scoped 不继承,重声明同款) */
+.bbs-npc-acts :deep(.bbs-correct-profile),
 .bbs-item-act {
   display: inline-flex;
   align-items: center;
@@ -1153,6 +1165,7 @@ function deleteKnow(k: MemKnowledge) {
   cursor: pointer;
   font-size: 14px;
 }
+.bbs-npc-acts :deep(.bbs-correct-profile:hover:enabled),
 .bbs-item-act:hover {
   background: var(--bbs-surface-2);
   color: var(--bbs-ink);

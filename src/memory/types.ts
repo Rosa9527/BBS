@@ -345,6 +345,8 @@ export type RecordTextKind = 'items' | 'scenes' | 'npcs' | 'protagonist';
 export interface RecordTextEdit {
   kind: RecordTextKind;
   id: string;
+  /** 逐项确认的角色校正允许清空错填内容或用更准确的表述替换原文。 */
+  correction?: boolean;
   fields: Record<string, { before: string; after: string }>;
 }
 
