@@ -13,10 +13,10 @@
 import { apiSettings, engineActiveHere } from '@/api/settings';
 import type { STMessage } from '@/st/context';
 import { getContext } from '@/st/context';
-import { buildSceneLocationIndex, classifyNpcPresence, findCurrentSceneId, getLeaf, itemReachableAtScene, floorStateValid, storySummaryValid } from './apply';
+import { buildSceneLocationIndex, classifyNpcPresence, moveNpcToScene, findCurrentSceneId, getLeaf, itemReachableAtScene, floorStateValid, storySummaryValid } from './apply';
 import { fmtItems, fmtPlans, fmtResolvedPlans, renderVarsState, selectRecentResolvedPlans, MEMORY_BRIEFING_NOTE, MEMORY_BRIEFING_END } from './prompts';
 import { fmtKnowledgeInjection } from './knowledge';
-import { fmtNpcAffinity, fmtNpcTiesContext, NPC_AFFINITY_BRIEFING } from './npcRelations';
+import { fmtNpcAffinity, fmtNpcTiesContext, NPC_PRESENCE_LABELS, NPC_AFFINITY_BRIEFING } from './npcRelations';
 import { memory } from './store';
 import { compactTimeLabel, formatRange, latestStoryTime, splitTimeLabel, timeTagPrompt } from './timeTag';
 import { relativeTimeLabel, weekdayLabel, ageDisplay } from './timeRel';
@@ -360,6 +360,7 @@ function npcStateTail(n: MemNpc, withPlace: boolean): string {
   if (withPlace) {
     if (n.follow) tail.push('随行');
     else if (oneLine(n.location)) tail.push(`在:${oneLine(n.location)}`);
+    else if (oneLine(n.lastLocation)) tail.push(`上次:${oneLine(n.lastLocation)}`);
   }
   return tail.length ? ` 〔${tail.join(';')}〕` : '';
 }
@@ -378,27 +379,31 @@ function relationHead(relation: string | undefined): string {
 }
 
 /**
- * 渲染 NPC 名册注入块(分四档省 token):
+ * 渲染 NPC 名册注入块(主演单列，其余按在场状态分档):
  *  - **主要角色**(important):永远全量置顶,**突出即时状态面板**(着装/状态/所在),身份/性格/外貌从简。
  *  - 与其他角色的长期关系(ties)独立全局输出一次，不受以下在场分档影响。
  *  - 在场(随行 / 所在地=主角当前节点)→ 全量:名 + 性别 + 年龄 + 身份 + 关系 + 性格 + 外貌 + 即时状态。
  *  - **同区域**(抬头最多一级就与主角共处)→ 轻量:名 + 性别 + 年龄 + 身份 + 关系 + 性格 + 所在地。留个性格,免得 AI
  *    临时拉其出场时凭空 OOC;但砍掉外貌/即时状态这俩大头,人多时省得多。
- *  - 不在场(更上级祖先/更远旁支)→ 只发 名 + 性别 + 关系称谓 + 身份(title) + 已有好感档位(省略说明)。
+ *  - 不在场与位置未知分列 → 只发 名 + 性别 + 关系称谓 + 身份(title) + 已有好感档位(省略说明)。
  * **性别在所有档都发**(包括不在场),防 AI 搞错性别;关系的**称谓头**同理(把亲哥写成陌生人同级严重)。
  * 年龄按锚点+当前故事时间(now)推算后注入,时间跳跃自动长岁。无 NPC 返回空串。
  */
 function fmtNpcContext(npcs: MemNpc[], scenes: MemScene[], here: string, locationPath: string[] | undefined, now: string): string {
   if (!npcs.length) return '';
+  const sceneIndex = buildSceneLocationIndex(scenes);
   const main: MemNpc[] = [];
+  const unknown: MemNpc[] = [];
+  const presenceOf = (n: MemNpc) => classifyNpcPresence(n, scenes, here, locationPath, sceneIndex);
   const present: MemNpc[] = [];
   const nearby: MemNpc[] = [];
   const absent: MemNpc[] = [];
   for (const n of npcs) {
-    if (n.important) { main.push(n); continue; } // 主要角色单列,不再进在场判定
-    const p = classifyNpcPresence(n, scenes, here, locationPath); // 与 NPC 页共用同一权威判定
+    if (n.important) { main.push(n); continue; }
+    const p = presenceOf(n);
     if (p === 'present') present.push(n);
     else if (p === 'nearby') nearby.push(n);
+    else if (p === 'unknown') unknown.push(n);
     else absent.push(n);
   }
   const age = (n: MemNpc): string => oneLine(ageDisplay(n.age, n.ageTime, now));
@@ -420,10 +425,10 @@ function fmtNpcContext(npcs: MemNpc[], scenes: MemScene[], here: string, locatio
         const head = inBracket.length ? `${n.name}(${inBracket.join('·')})` : n.name;
         const rel = oneLine(n.relation) ? ` —— 与主角:${oneLine(n.relation)}` : '';
         const affinity = aff(n);
-        return `  - ${head}${rel}${affinity ? ` 〔好感估计:${affinity}〕` : ''}${npcStateTail(n, true)}`;
+        return `  - ${head}〔${NPC_PRESENCE_LABELS[presenceOf(n)]}〕${rel}${affinity ? ` 〔好感估计:${affinity}〕` : ''}${npcStateTail(n, true)}`;
       })
       .join('\n');
-    lines.push(`主要角色(核心主演,需始终保持其当前状态连贯):\n${detailed}`);
+    lines.push(`主要角色(按标记判断是否在场，保持状态连贯):\n${detailed}`);
   }
   if (present.length) {
     const detailed = present
@@ -462,18 +467,22 @@ function fmtNpcContext(npcs: MemNpc[], scenes: MemScene[], here: string, locatio
       .join('\n');
     lines.push(`同区域角色(在附近但未必照面;需要时可让其自然登场,勿凭空改设定):\n${brief}`);
   }
-  if (absent.length) {
+  for (const group of [absent, unknown]) {
+    if (!group.length) continue;
     // 不在场:仅名 + 性别 + 关系称谓 + 身份 + 好感档位,按所在地括注;无外貌/性格/状态
-    const brief = absent
+    const brief = group
       .map(n => {
         const inBracket = [oneLine(n.gender), relationHead(n.relation), oneLine(n.title)].filter(Boolean);
         const bracket = inBracket.length ? `(${inBracket.join('·')})` : '';
         const loc = oneLine(n.location);
+        const last = oneLine(n.lastLocation);
+        const place = loc ? ` [在:${loc}]` : last ? ` [上次:${last}]` : '';
         const affinity = aff(n, false, false);
-        return `  - ${n.name}${bracket}${loc ? ` [在:${loc}]` : ''}${affinity ? ` 〔好感估计:${affinity}〕` : ''}`;
+        return `  - ${n.name}${bracket}${place}${affinity ? ` 〔好感估计:${affinity}〕` : ''}`;
       })
       .join('\n');
-    lines.push(`其他已知角色(不在当前场景,简要名册):\n${brief}`);
+    const label = group === unknown ? '位置未知(未确认在场，上次地点仅供追溯)' : '不在场角色';
+    lines.push(`${label}:\n${brief}`);
   }
   return lines.join('\n');
 }
@@ -522,7 +531,14 @@ export function buildTravelDraft(target: MemScene): string {
   if (sceneBlock) blocks.push(`地点记忆:\n${sceneBlock}`);
   blocks.push(...fmtItemContext(memory.items, memory.scenes, here, locationPath));
 
-  const npcBlock = fmtNpcContext(memory.npcs, memory.scenes, here, locationPath, memory.state.time);
+  // 目的地预览不能沿用出发地局势卡的在场证据。
+  const index = buildSceneLocationIndex(memory.scenes);
+  const travelers = memory.npcs.map(n => {
+    const copy = { ...n };
+    moveNpcToScene(copy, memory.scenes, here, locationPath, index);
+    return copy;
+  });
+  const npcBlock = fmtNpcContext(travelers, memory.scenes, here, locationPath, memory.state.time);
   if (npcBlock) blocks.push(`NPC名册:\n${npcBlock}`);
 
   return [
@@ -594,9 +610,10 @@ export function buildStateInjectionText(): string {
   // 例外:此开关同时管副 API 记录(关了就不记),不同于上面那些只管注入的开关。
   let knowledgeBlock = '';
   if (inj.knowledge) {
+    const index = buildSceneLocationIndex(memory.scenes);
     const names = [
       ...memory.npcs.filter(n => n.important),
-      ...memory.npcs.filter(n => !n.important && classifyNpcPresence(n, memory.scenes, here, locPath) === 'present'),
+      ...memory.npcs.filter(n => !n.important && classifyNpcPresence(n, memory.scenes, here, locPath, index) === 'present'),
     ].map(n => n.name);
     knowledgeBlock = fmtKnowledgeInjection(memory.knowledge, names, getContext()?.name1?.trim() || '主角');
     if (knowledgeBlock) st.push(knowledgeBlock);

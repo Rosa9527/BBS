@@ -4,7 +4,7 @@ import { apiSettings, engineActiveHere, getChannelForTask } from '@/api/settings
 import type { TaskType } from '@/api/settings';
 import type { STMessage, WorldInfoEntry } from '@/st/context';
 import { getContext, getCheckWorldInfo, getEjsTemplate, setMessageText } from '@/st/context';
-import { addSummary, appendRecordTextEdits, classifyNpcPresence, deriveMemory, finalizeDelta, fmtVarOpsInline, getLeaf, invalidateSummaryAncestors, itemChangesOf, floorStateValid, leafValid, storySummaryValid, makeLeafId, pruneBrokenComps, syncItemLogFromMessage } from './apply';
+import { addSummary, appendRecordTextEdits, buildSceneLocationIndex, npcId, classifyNpcPresence, deriveMemory, finalizeDelta, fmtVarOpsInline, getLeaf, invalidateSummaryAncestors, itemChangesOf, floorStateValid, leafValid, storySummaryValid, makeLeafId, pruneBrokenComps, syncItemLogFromMessage } from './apply';
 import { selectKnowledgeForSummary } from './knowledge';
 import { extractJsonObject } from './json';
 import { clearInjection, refreshInjection, renderHistoryNodes, selectHistoryNodesBefore } from './inject';
@@ -1009,14 +1009,33 @@ function saveFloorState(
   message: STMessage,
   result: SummaryDelta,
   stateBefore: ReturnType<typeof deriveMemory>,
+  compactIds: Set<string>,
   knowledgeShown?: { id: string }[],
 ): void {
   const leaf = leafForUpdate(message);
   const tag = parseTimeRange(clampToTimeTags(message.mes));
   const timeStart = tag.start || leaf.timeStart;
   const timeEnd = tag.end || leaf.timeEnd;
+  // 部分模型在单纯进出时只回名单。同场沿用上一张卡的局面，换场不继承旧剧情。
+  const old = stateBefore.state;
+  if (old.sceneFocus && !result.sceneReset && (!result.location || result.location === old.location)
+    && (!result.locationPath || JSON.stringify(result.locationPath) === JSON.stringify(old.locationPath))
+    && Array.isArray(result.sceneFocus?.participants) && !llmString(result.sceneFocus.situation)) {
+    result.sceneFocus = { ...old.sceneFocus, participants: result.sceneFocus.participants };
+  }
   const stored = finalizeDelta({ ...result, time: timeEnd }, stateBefore.plans.filter(p => p.status === 'open'),
     knowledgeShown && { shown: knowledgeShown, npcNames: stateBefore.npcs.map(n => n.name) });
+  // 简档未展示的旧字段不能被盲目覆盖。允许补空、更新位置，以及后续点名时正常修订。
+  for (const change of [...(stored.npcs?.add ?? []), ...(stored.npcs?.update ?? [])]) {
+    const id = npcId(change.name);
+    if (!compactIds.has(id)) continue;
+    const prev = stateBefore.npcs.find(n => n.id === id);
+    if (!prev) continue;
+    for (const key of ['gender', 'age', 'relation', 'ties', 'desc', 'personality', 'outfit', 'condition',
+      'affinityInner', 'affinityOuter', 'affinityNote'] as const) {
+      if (prev[key] != null) delete change[key];
+    }
+  }
   const delta: StoredDelta = { ...leaf.delta, ...stored };
   message.extra = {
     ...message.extra,
@@ -1067,16 +1086,31 @@ async function requestFloorMemory(
   const persona = fetchUserPersona();
 
   const openPlansOrdered = stateBefore.plans.filter(p => p.status === 'open');
-  // 了解清单只给相关角色(主要/在场/本轮正文点名),省 token;顺序即提示词里的 k1/k2…
-  // 点名只认两个字以上的名字:「林」「夏」这种单字名几乎每段正文都能命中
+  const sceneIndex = buildSceneLocationIndex(stateBefore.scenes);
+  const compactIds = new Set<string>();
+  let lastLeaf: LeafExtra | undefined;
+  for (let i = beforeIndex - 1; i >= 0; i--) {
+    if (chat[i]?.extra?.bbs_omit || !leafValid(chat[i])) continue;
+    lastLeaf = getLeaf(chat[i]);
+    break;
+  }
+  const lastMoved = new Set(lastLeaf?.delta?.npcs?.update
+    ?.filter(n => n.location !== undefined || n.follow !== undefined).map(n => npcId(n.name)));
+  const body = content.toLowerCase();
+  const npcs = stateBefore.npcs.map(n => {
+    const presence = classifyNpcPresence(n, stateBefore.scenes, stateBefore.state.location, stateBefore.state.locationPath, sceneIndex);
+    const mentioned = body.includes(n.name.toLowerCase());
+    // 刚离场或尚未定位的角色仍可能是代词指代的对象，保留最近一楼的档案。
+    const recent = lastMoved.has(n.id) || (!n.location && n.updatedAt === lastLeaf?.createdAt);
+    const compact = task === 'state' && !n.important && presence !== 'present' && !mentioned && !recent;
+    if (compact) compactIds.add(n.id);
+    return { ...n, presence, compact, mentioned };
+  });
+  // 了解清单仍只给主演、在场者和明确点名的人。整理档案与角色知情范围独立。
   const knowledgeShown = task === 'state' && apiSettings.injection.knowledge
-    ? selectKnowledgeForSummary(
-        stateBefore.knowledge,
-        stateBefore.npcs
-          .filter(n => n.important || (n.name.length >= 2 && content.includes(n.name))
-            || classifyNpcPresence(n, stateBefore.scenes, stateBefore.state.location, stateBefore.state.locationPath) === 'present')
-          .map(n => n.name),
-      )
+    ? selectKnowledgeForSummary(stateBefore.knowledge, npcs
+        .filter(n => n.important || n.presence === 'present' || (n.name.length >= 2 && n.mentioned))
+        .map(n => n.name))
     : undefined;
   const prompt = buildSummaryPrompt({
     user: ctx.name1,
@@ -1090,9 +1124,7 @@ async function requestFloorMemory(
     items: stateBefore.items.map(i => ({ name: i.name, qty: i.qty, desc: i.desc, carried: i.carried, location: i.location })),
     itemLog: stateBefore.itemLog,
     scenes: stateBefore.scenes.map(s => ({ path: s.path, desc: s.desc })),
-    npcs: stateBefore.npcs.map(n => ({ name: n.name, gender: n.gender, age: n.age, ageTime: n.ageTime, relation: n.relation, affinityInner: n.affinityInner, affinityOuter: n.affinityOuter, affinityNote: n.affinityNote, ties: n.ties, title: n.title, personality: n.personality, important: n.important, outfit: n.outfit, condition: n.condition || undefined, follow: n.follow, location: n.location,
-      // 在场标记按「本楼之前」的状态算,要 AI 逐个对照做离场/归场对账(与注入端同一权威判定)
-      presence: classifyNpcPresence(n, stateBefore.scenes, stateBefore.state.location, stateBefore.state.locationPath) })),
+    npcs,
     openPlans: openPlansOrdered.map(p => ({ kind: p.kind, content: p.content, createdTime: p.createdTime, targetTime: p.targetTime })),
     // 近期已完成计划:与注入端同口径,截止点用本楼之前的状态(不泄漏未来)
     resolvedPlans: selectRecentResolvedPlans(stateBefore.plans, apiSettings.recentResolvedPlansCount),
@@ -1130,7 +1162,7 @@ async function requestFloorMemory(
       throw new Error('剧情摘要缺少 summary 正文');
     }
     if (task === 'state' && Object.keys(parsed).length && !Object.keys(parsed).some(key =>
-      ['location', 'locationPath', 'sceneFocus', 'protagonist', 'items', 'scenes', 'npcs', 'plans', 'knowledge', 'vars'].includes(key)
+      ['location', 'locationPath', 'sceneFocus', 'sceneReset', 'protagonist', 'items', 'scenes', 'npcs', 'plans', 'knowledge', 'vars'].includes(key)
     )) {
       throw new Error('场景与角色整理缺少状态字段');
     }
@@ -1143,7 +1175,7 @@ async function requestFloorMemory(
   }
   if (task === 'state') {
     if (floorStateValid(message)) return;
-    saveFloorState(message, result, stateBefore, knowledgeShown);
+    saveFloorState(message, result, stateBefore, compactIds, knowledgeShown);
   } else {
     const current = getLeaf(message);
     if (options.replaceLeaf && (current?.id !== options.replaceLeaf.id || current?.text !== originalSummary)) {

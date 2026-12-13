@@ -132,6 +132,8 @@ function encodeStateAsDelta(state: ReturnType<typeof deriveMemory>): StoredDelta
         condition: n.condition,
         important: n.important,
         follow: n.follow,
+        scenePresence: n.scenePresence,
+        lastLocation: n.lastLocation,
         location: n.location,
       })),
     };

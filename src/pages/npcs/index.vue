@@ -4,11 +4,11 @@ import Icon from '@/components/Icon.vue';
 import BbsSelect from '@/components/BbsSelect.vue';
 import CompactRecordButton from '@/components/CompactRecordButton.vue';
 import ProfileCorrectionButton from './ProfileCorrectionButton.vue';
-import { NPC_AFFINITY_FIELDS, affinityLevelFromInput, fmtNpcAffinity } from '@/memory/npcRelations';
+import { NPC_PRESENCE_LABELS, NPC_AFFINITY_FIELDS, affinityLevelFromInput, fmtNpcAffinity } from '@/memory/npcRelations';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ModalMask from '@/components/ModalMask.vue';
 import SummaryOnlyNotice from '@/components/SummaryOnlyNotice.vue';
-import { classifyNpcPresence, editNpc, removeNpc, setNpcFollow, setNpcImportant, setProtagonist, upsertNpc, addKnowledge, removeKnowledge, updateKnowledge } from '@/memory/apply';
+import { buildSceneLocationIndex, classifyNpcPresence, editNpc, removeNpc, setNpcFollow, setNpcImportant, setProtagonist, upsertNpc, addKnowledge, removeKnowledge, updateKnowledge } from '@/memory/apply';
 import { knowledgeOf, sameKnowledge } from '@/memory/knowledge';
 import { derivedMeta, memory } from '@/memory/store';
 import { ageDisplay } from '@/memory/timeRel';
@@ -78,32 +78,26 @@ function saveProtagonistEdit() {
 // 触屏判定:跳过弹窗自动聚焦(移动端自动聚焦会弹输入法挡界面),与场景/摘要页一致。
 const isTouch = typeof window !== 'undefined' && window.matchMedia?.('(hover: none)').matches;
 
-// 在场分档:与注入端(inject.ts)共用同一权威 classifyNpcPresence —— 读 location + locationPath,
-// 杜绝两套逻辑漂移,确保「界面显示的 = AI 收到的」。四档:
-//   主要角色(置顶,不论在场)/ 在场(全量)/ 同区域(名+身份+性格)/ 不在场(名+身份)。
+// 主要角色只改变显示优先级，照样标出与主角的相对位置。
 const sortByCreated = (a: MemNpc, b: MemNpc) => a.createdAt - b.createdAt;
-
-// 单趟分桶:每个非主要角色只判一次在场,避免三个 computed 各判一遍。
 const buckets = computed(() => {
-  const present: MemNpc[] = [];
-  const nearby: MemNpc[] = [];
-  const absent: MemNpc[] = [];
-  const here = memory.state.location || '';
-  const locPath = memory.state.locationPath;
+  const groups = { present: [] as MemNpc[], nearby: [] as MemNpc[], absent: [] as MemNpc[], unknown: [] as MemNpc[] };
+  const mainLabels = new Map<string, string>();
+  const index = buildSceneLocationIndex(memory.scenes);
   for (const n of memory.npcs) {
-    if (n.important) continue; // 主要角色单列,不进在场判定
-    const p = classifyNpcPresence(n, memory.scenes, here, locPath);
-    (p === 'present' ? present : p === 'nearby' ? nearby : absent).push(n);
+    const p = classifyNpcPresence(n, memory.scenes, memory.state.location, memory.state.locationPath, index);
+    if (n.important) mainLabels.set(n.id, NPC_PRESENCE_LABELS[p]);
+    else groups[p].push(n);
   }
-  present.sort(sortByCreated);
-  nearby.sort(sortByCreated);
-  absent.sort(sortByCreated);
-  return { present, nearby, absent };
+  for (const group of Object.values(groups)) group.sort(sortByCreated);
+  return { ...groups, mainLabels };
 });
 const mains = computed(() => memory.npcs.filter(n => n.important).sort(sortByCreated));
 const present = computed(() => buckets.value.present);
 const nearby = computed(() => buckets.value.nearby);
-const absent = computed(() => buckets.value.absent);
+const briefGroups = computed(() => (['absent', 'unknown'] as const)
+  .map(key => ({ key, title: NPC_PRESENCE_LABELS[key], npcs: buckets.value[key] }))
+  .filter(group => group.npcs.length));
 
 /* —— 随行一键开关:随行→取消(留在当前地点);非随行→标记随行 —— */
 function toggleFollow(npc: MemNpc) {
@@ -375,10 +369,11 @@ function deleteKnow(k: MemKnowledge) {
           </span>
         </div>
         <div class="bbs-npc-list">
-          <article v-for="n in mains" :key="n.id" class="bbs-npc is-present is-main">
+          <article v-for="n in mains" :key="n.id" class="bbs-npc is-main">
             <div class="bbs-npc-body">
               <div class="bbs-npc-head">
                 <span class="bbs-npc-name" :title="n.name">{{ n.name }}</span>
+                <span class="bbs-npc-gender">{{ buckets.mainLabels.get(n.id) }}</span>
                 <span v-if="n.gender" class="bbs-npc-gender">{{ n.gender }}</span>
                 <span v-if="shownAge(n.age, n.ageTime)" class="bbs-npc-gender" :title="ageTitle(n.age, n.ageTime)">{{ shownAge(n.age, n.ageTime) }}</span>
                 <span class="bbs-npc-acts">
@@ -389,7 +384,7 @@ function deleteKnow(k: MemKnowledge) {
                   <button class="bbs-item-act bbs-item-del" type="button" title="删除" @click="askRemove(n)"><Icon name="trash" /></button>
                 </span>
               </div>
-              <dl v-if="n.title || n.relation || fmtNpcAffinity(n) || n.outfit || n.condition || n.follow || n.location || knowCount(n)" class="bbs-npc-fields">
+              <dl v-if="n.title || n.relation || fmtNpcAffinity(n) || n.outfit || n.condition || n.follow || n.location || n.lastLocation || knowCount(n)" class="bbs-npc-fields">
                 <div v-if="n.title" class="bbs-npc-field f-title"><dt>身份</dt><dd>{{ n.title }}</dd></div>
                 <div v-if="n.relation" class="bbs-npc-field f-rel"><dt>关系</dt><dd>{{ n.relation }}</dd></div>
                 <div v-if="fmtNpcAffinity(n)" class="bbs-npc-field"><dt title="对主角的内心好感与外在态度估计">好感</dt><dd>{{ fmtNpcAffinity(n) }}</dd></div>
@@ -397,6 +392,7 @@ function deleteKnow(k: MemKnowledge) {
                   <dt>所在</dt>
                   <dd :class="{ 'is-follow': n.follow }">{{ n.follow ? '随主角同行' : n.location }}</dd>
                 </div>
+                <div v-else-if="n.lastLocation" class="bbs-npc-field f-loc"><dt>上次所在</dt><dd>{{ n.lastLocation }}</dd></div>
                 <div v-if="n.outfit" class="bbs-npc-field f-outfit"><dt>着装</dt><dd>{{ n.outfit }}</dd></div>
                 <div v-if="n.condition" class="bbs-npc-field f-cond"><dt>状态</dt><dd>{{ n.condition }}</dd></div>
                 <div v-if="knowCount(n)" class="bbs-npc-field f-know" :title="knowTitle(n)" @click="openKnow(n)"><dt>了解</dt><dd><span class="bbs-npc-know-text">{{ knowPreview(n) }}</span><span class="bbs-npc-know-count">{{ knowCount(n) }} 条</span></dd></div>
@@ -446,7 +442,7 @@ function deleteKnow(k: MemKnowledge) {
                   <button class="bbs-item-act bbs-item-del" type="button" title="删除" @click="askRemove(n)"><Icon name="trash" /></button>
                 </span>
               </div>
-              <dl v-if="n.title || n.relation || fmtNpcAffinity(n) || n.ties || n.personality || n.desc || n.outfit || n.condition || n.follow || n.location || knowCount(n)" class="bbs-npc-fields">
+              <dl v-if="n.title || n.relation || fmtNpcAffinity(n) || n.ties || n.personality || n.desc || n.outfit || n.condition || n.follow || n.location || n.lastLocation || knowCount(n)" class="bbs-npc-fields">
                 <div v-if="n.title" class="bbs-npc-field f-title"><dt>身份</dt><dd>{{ n.title }}</dd></div>
                 <div v-if="n.relation" class="bbs-npc-field f-rel"><dt>关系</dt><dd>{{ n.relation }}</dd></div>
                 <div v-if="fmtNpcAffinity(n)" class="bbs-npc-field"><dt title="对主角的内心好感与外在态度估计">好感</dt><dd>{{ fmtNpcAffinity(n) }}</dd></div>
@@ -454,6 +450,7 @@ function deleteKnow(k: MemKnowledge) {
                   <dt>所在</dt>
                   <dd :class="{ 'is-follow': n.follow }">{{ n.follow ? '随主角同行' : n.location }}</dd>
                 </div>
+                <div v-else-if="n.lastLocation" class="bbs-npc-field f-loc"><dt>上次所在</dt><dd>{{ n.lastLocation }}</dd></div>
                 <div v-if="n.outfit" class="bbs-npc-field f-outfit"><dt>着装</dt><dd>{{ n.outfit }}</dd></div>
                 <div v-if="n.condition" class="bbs-npc-field f-cond"><dt>状态</dt><dd>{{ n.condition }}</dd></div>
                 <div v-if="n.personality" class="bbs-npc-field f-trait"><dt>性格</dt><dd>{{ n.personality }}</dd></div>
@@ -517,16 +514,16 @@ function deleteKnow(k: MemKnowledge) {
         </div>
       </div>
 
-      <!-- 不在场:只发名+身份给 AI,这里也压暗、收起细节 -->
-      <div v-if="absent.length" class="bbs-npc-group">
+      <!-- 将已确认离场与位置未知分开呈现。 -->
+      <div v-for="group in briefGroups" :key="group.key" class="bbs-npc-group">
         <div class="bbs-npc-grouphead">
-          <span class="bbs-npc-grouptag">不在场</span>
+          <span class="bbs-npc-grouptag">{{ group.title }}</span>
           <span class="bbs-npc-grouphint" :class="{ 'is-local-only': apiSettings.summaryOnlyMode }">
             {{ apiSettings.summaryOnlyMode ? '仍保留名册分档，但不发送给主对话 AI' : '仅发送简要名册与已有好感档位,省 token' }}
           </span>
         </div>
         <div class="bbs-npc-list">
-          <article v-for="n in absent" :key="n.id" class="bbs-npc is-absent">
+          <article v-for="n in group.npcs" :key="n.id" class="bbs-npc is-absent">
             <div class="bbs-npc-body">
               <div class="bbs-npc-head">
                 <span class="bbs-npc-name" :title="n.name">{{ n.name }}</span>
@@ -560,8 +557,8 @@ function deleteKnow(k: MemKnowledge) {
                 <div v-if="n.relation" class="bbs-npc-field f-rel"><dt>关系</dt><dd>{{ n.relation }}</dd></div>
                 <div v-if="fmtNpcAffinity(n)" class="bbs-npc-field"><dt title="对主角的内心好感与外在态度估计">好感</dt><dd>{{ fmtNpcAffinity(n) }}</dd></div>
                 <div class="bbs-npc-field f-loc">
-                  <dt>所在</dt>
-                  <dd v-if="n.location">{{ n.location }}</dd>
+                  <dt>{{ !n.location && n.lastLocation ? '上次所在' : '所在' }}</dt>
+                  <dd v-if="n.location || n.lastLocation">{{ n.location || n.lastLocation }}</dd>
                   <dd v-else class="is-nowhere">所在不明</dd>
                 </div>
                 <div v-if="knowCount(n)" class="bbs-npc-field f-know" :title="knowTitle(n)" @click="openKnow(n)"><dt>了解</dt><dd><span class="bbs-npc-know-text">{{ knowPreview(n) }}</span><span class="bbs-npc-know-count">{{ knowCount(n) }} 条</span></dd></div>
@@ -677,7 +674,7 @@ function deleteKnow(k: MemKnowledge) {
         </label>
         <label class="bbs-modal-field bbs-modal-check">
           <input v-model="draft.follow" type="checkbox" class="bbs-checkbox" />
-          <span class="bbs-modal-label">随行同伴(跟随主角移动,永远在场)</span>
+          <span class="bbs-modal-label">随行同伴（连续场景中跟随主角移动）</span>
         </label>
         <label v-if="!draft.follow" class="bbs-modal-field">
           <span class="bbs-modal-label">所在地点(留空=所在不明,不再视为在场)</span>
@@ -753,7 +750,7 @@ function deleteKnow(k: MemKnowledge) {
         </label>
         <label class="bbs-modal-field bbs-modal-check">
           <input v-model="editing.follow" type="checkbox" class="bbs-checkbox" />
-          <span class="bbs-modal-label">随行同伴(跟随主角移动,永远在场)</span>
+          <span class="bbs-modal-label">随行同伴（连续场景中跟随主角移动）</span>
         </label>
         <label v-if="!editing.follow" class="bbs-modal-field">
           <span class="bbs-modal-label">所在地点(留空=所在不明,不再视为在场)</span>
@@ -917,7 +914,7 @@ function deleteKnow(k: MemKnowledge) {
   overflow: hidden; /* 让左色条贴着圆角边缘 */
 }
 /* 在场:左缘一道青瓷色条 */
-.bbs-npc.is-present::before {
+.bbs-npc.is-present::before, .bbs-npc.is-main::before {
   content: '';
   position: absolute;
   left: 0;

@@ -159,6 +159,149 @@ describe('独立、绝对覆盖、可回滚的角色补丁', () => {
   });
 });
 
+describe('同场名单、位置和档案维护', () => {
+  const focus = (...names: string[]) => ({ situation: '书房会面', participants: ['User', ...names] });
+  const meet = (follow = false) => message({
+    location: '书房', sceneFocus: focus(name),
+    npcs: { add: [{ name, title: '管家', ...(follow ? { follow } : {}) }] },
+  });
+  const status = (chat: STMessage[]) => {
+    const { state, scenes, npcs } = deriveMemory(chat);
+    return classifyNpcPresence(npcs[0], scenes, state.location, state.locationPath);
+  };
+
+  it('初遇只给局势卡也能确认，同一场面沉默不离场，角色离开后同步改名单', () => {
+    const chat = [meet(), message({}), patch({ outfit: '青衫' })];
+    expect(status(chat)).toBe('present');
+    chat.push(patch({ follow: false, location: '' }));
+    useChat(chat);
+    expect(status(chat)).toBe('absent');
+    expect(memory.state.sceneFocus?.participants).toEqual(['User']);
+    expect(inject.buildStateInjectionText()).not.toContain('在场:User、艾琳');
+    expect(memory.npcs[0].lastLocation).toBe('书房');
+    expect(status([...chat, message({ sceneFocus: focus(name) })])).toBe('present');
+  });
+
+  it('只改名单可离队，角色明确搬到异地也能结束旧随行，优先于过时名单', () => {
+    const alone = [meet(true), message({ sceneFocus: focus() })];
+    expect(status(alone)).toBe('absent');
+    expect(deriveMemory(alone).npcs[0].follow).toBe(false);
+    const move = [meet(true), message({ sceneFocus: focus(name), npcs: { update: [{ name, location: '后院' }] } })];
+    expect(status(move)).toBe('absent');
+    expect(deriveMemory(move).state.sceneFocus?.participants).toEqual(['User']);
+    const rejoin = deriveMemory([...move, patch({ follow: true, location: '后院' })]);
+    expect(rejoin.state.sceneFocus?.participants).toEqual(['User', name]);
+    expect(rejoin.npcs[0].location).toBeUndefined();
+  });
+
+  it('换景清掉旧局势，随行者跟随，定点角色不能因主角折返自动重逢', () => {
+    const garden = message({ location: '花园' });
+    expect(status([meet(true), garden])).toBe('present');
+    expect(deriveMemory([meet(), garden]).state.sceneFocus).toBeNull();
+    const back = [meet(), garden, message({ location: '书房' })];
+    expect(status(back)).toBe('unknown');
+    expect(deriveMemory(back).npcs[0].lastLocation).toBe('书房');
+    expect(status([...back, patch({ location: '书房' })])).toBe('present');
+  });
+
+  it('前往草稿不把目的地旧记录当成重逢，不改变原档', () => {
+    useChat([meet(), message({
+      location: '花园', scenes: { add: [{ path: ['书房'] }] },
+      npcs: { add: [{ name: '同伴', follow: true }] },
+    })]);
+    const draft = inject.buildTravelDraft(memory.scenes[0]);
+    expect(draft).toContain('艾琳(管家) [上次:书房]');
+    expect(draft).toContain('同伴 [随行]');
+    expect(memory.npcs[0].location).toBe('书房');
+  });
+
+  it('带数据创建对话保留跳时后的上次地点，重放种子不会复活旧随行', async () => {
+    settings.apiSettings.keepRecent = 1;
+    const source = useChat([meet(true), message({ sceneReset: true }), message()]);
+    const target = { ...source, chat: [] as STMessage[], chatMetadata: {}, getCurrentChatId: () => 'presence-carried' };
+    vi.spyOn(context, 'getDoNewChat').mockResolvedValue(async () => {
+      vi.mocked(context.getContext).mockReturnValue(target);
+    });
+    vi.spyOn(inject, 'refreshInjection').mockImplementation(() => {});
+    expect(await createNewChatWithCarryover()).toBe(true);
+    expect(status(target.chat)).toBe('unknown');
+    expect(deriveMemory(target.chat).npcs[0].lastLocation).toBe('书房');
+  });
+
+  it('跳时信号可持久化，旧随行和旧地点失效，重新确认的人保留', () => {
+    const reset = finalizeDelta({ sceneReset: true }, []);
+    expect(reset.sceneReset).toBe(true);
+    const jump = message(JSON.parse(JSON.stringify(reset)));
+    for (const follow of [false, true]) {
+      const chat = [meet(follow), jump];
+      expect(status(chat)).toBe('unknown');
+      expect(deriveMemory(chat).npcs[0].lastLocation).toBe('书房');
+    }
+    expect(status([meet(true), message({ sceneReset: true, sceneFocus: focus(name) })])).toBe('present');
+    expect(finalizeDelta({ sceneReset: 'false' } as unknown as SummaryDelta, [])).toEqual({});
+  });
+
+  it('角色重要性与是否在场分开，手动编辑、改名不能把未知变成明确离场', () => {
+    const chat = [message({ location: '书房', npcs: { add: [{ name, important: true }] } })];
+    useChat(chat);
+    expect(status(chat)).toBe('unknown');
+    expect(inject.buildStateInjectionText()).toContain('艾琳〔位置未知〕');
+    editNpc(name, { location: '', follow: false, title: '管家' });
+    expect(status(chat)).toBe('unknown');
+    editNpc(name, { name: '琳琳' });
+    expect(status(chat)).toBe('unknown');
+    editNpc('琳琳', { location: '后院' });
+    expect(inject.buildStateInjectionText()).toContain('〔不在场〕');
+  });
+
+  it('无树时地名包含、同城仅判同区域，明确地点一致才判同处', () => {
+    const inPlace = (here: string, location: string) =>
+      status([message({ location: here, npcs: { add: [{ name, location }] } })]);
+    expect(inPlace('书房门外', '书房')).toBe('nearby');
+    expect(inPlace('西城', '西城')).toBe('nearby');
+    expect(inPlace('书房', '书房')).toBe('present');
+  });
+
+  it('同名地点按完整路径消歧，不能靠建点顺序定位，门外也不能当室内', () => {
+    const city = (location: string, here = '西城茶楼') => status([message({
+      location: here, locationPath: ['西城', '茶楼'],
+      scenes: { add: [{ path: ['东城', '茶楼'] }, { path: ['西城', '茶楼'] }] },
+      npcs: { add: [{ name, location }] },
+    })]);
+    expect(city('西城茶楼')).toBe('present');
+    expect(city('东城茶楼')).toBe('absent');
+    expect(city('茶楼')).toBe('unknown');
+    expect(city('西城茶楼', '西城茶楼门外')).toBe('nearby');
+  });
+
+  it('整理只返回名单时沿用同场局面，正文点名带旧外貌，简档保留未展示字段', async () => {
+    const next = message();
+    delete next.extra!.bbs_leaf;
+    next.mes = '艾琳独自离开书房，小夏进门。';
+    const chat = [meet(), message({ npcs: {
+      update: [{ name, desc: '黑发' }],
+      add: [{ name: '小夏', location: '客厅', desc: '耳后红痣' },
+        { name: '远客', location: '北城', desc: '肩上有疤', condition: '手腕扭伤' }],
+    } }), next];
+    useChat(chat);
+    const sender = vi.spyOn(client, 'requestViaMainApi').mockResolvedValue(JSON.stringify({
+      sceneFocus: { participants: ['User', '小夏'] },
+      npcs: { update: [{ name: '远客', desc: '银发', condition: '' }] },
+    }));
+    await organizeFloor(2);
+    expect(sender).toHaveBeenCalledOnce();
+    const input = sender.mock.calls[0][0].find(m => m.role === 'user')!.content;
+    expect(input).toContain('外貌:黑发');
+    expect(input).toContain('外貌:耳后红痣');
+    expect(input).toContain('远客〔不在场〕 [在:北城] [简档]');
+    expect(input).not.toContain('肩上有疤');
+    expect(memory.npcs.find(n => n.name === '远客')).toMatchObject({ desc: '肩上有疤', condition: '手腕扭伤' });
+    expect(memory.state.sceneFocus).toMatchObject(focus('小夏'));
+    expect(status(chat)).toBe('absent');
+    expect(memory.npcs.find(n => n.name === '小夏')?.location).toBe('书房');
+  });
+});
+
 describe('离场同步与在场对账', () => {
   const sceneLeaf = () => message({
     location: '房间', locationPath: ['城', '客栈', '房间'],

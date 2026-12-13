@@ -41,7 +41,14 @@ export function fmtNpcTiesContext(npcs: Pick<MemNpc, 'name' | 'ties'>[]): string
   return rows.length ? `角色长期关系(血缘/婚姻/主仆/宿敌等，不因是否在场而失效):\n${rows.join('\n')}` : '';
 }
 
+export const NPC_PRESENCE_LABELS: Record<NpcPresence, string> = {
+  present: '在场', nearby: '同区域', absent: '不在场', unknown: '位置未知',
+};
+
 export interface NpcSummaryView extends NpcAffinity {
+  compact?: boolean;
+  desc?: string;
+  lastLocation?: string;
   name: string;
   gender?: string;
   age?: string;
@@ -70,16 +77,19 @@ export function fmtNpcSummaryList(npcs: NpcSummaryView[]): string {
       if (oneLine(n.age)) inBracket.push(`${oneLine(n.age)}${n.ageTime ? `·记于${oneLine(n.ageTime)}` : ''}`);
       const bracket = inBracket.length ? `(${inBracket.join('·')})` : '';
       // 在场标记:只给摘要名册用(presence 由 engine 计算),要 AI 拿它做离场/归场对账而非自行推理。
-      const mark = n.presence === 'present' ? '〔在场〕'
-        : n.presence === 'nearby' ? '〔同区域〕'
-          : n.presence === 'absent' ? '〔不在场〕' : '';
+      const mark = n.presence ? `〔${NPC_PRESENCE_LABELS[n.presence]}〕` : '';
       const place = n.follow ? ' [随行]'
         : oneLine(n.location) ? ` [在:${oneLine(n.location)}]`
-          : n.presence ? ' [所在不明]' : '';
+          : oneLine(n.lastLocation) ? ` [上次:${oneLine(n.lastLocation)}]`
+            : n.presence === 'absent' ? ' [所在不明]' : '';
+      if (n.compact) {
+        return `  - ${oneLine(n.name)}${mark}${place} [简档]${oneLine(n.title)}`;
+      }
       const tail: string[] = [];
       if (oneLine(n.title)) tail.push(oneLine(n.title));
       if (oneLine(n.relation)) tail.push(`与主角:${oneLine(n.relation)}`);
       if (oneLine(n.ties)) tail.push(`人际:${oneLine(n.ties)}`);
+      if (oneLine(n.desc)) tail.push(`外貌:${oneLine(n.desc)}`);
       if (oneLine(n.personality)) tail.push(`性格:${oneLine(n.personality)}`);
       const affinity = fmtNpcAffinity(n);
       if (affinity) tail.push(`对主角的好感与态度估计[${affinity}]`);

@@ -164,21 +164,18 @@ export interface NpcAffinity {
  * NPC 相对主角当前场景的在场地分档(判定逻辑见 apply.classifyNpcPresence 单一权威)。
  * 摘要名册的在场标记、主对话注入分档、NPC 页分组共用同一套词汇。
  */
-export type NpcPresence = 'present' | 'nearby' | 'absent';
+export type NpcPresence = 'present' | 'nearby' | 'absent' | 'unknown';
 
 /**
  * NPC / 角色(派生产物,不持久化)。
  * 与物品(MemItem)同构:确定性 id `npc:${规范化名}`,重放幂等、手动 op 可稳定引用。
- * 省 token 机制类比物品的 carried/location:
- *  - follow=true 随行(同伴跟主角移动),永远在场全量注入;
- *  - follow≠true 定点,仅当 location 落在当前地点或其祖先链才全量注入,否则只发名+身份。
- * ⚠️ follow 默认 false(多数 NPC 定点),与物品 carried 默认随身相反。
+ * 随行者跟随主角移动。定点角色按当场名单和具体地点判定，历史位置不作到场证据。
  *
  * 字段分两层:
  *  - **档案层**(title/desc/personality):「他是谁/长什么样」,高门槛、几乎不变,记一次。
  *  - **即时层**(outfit/condition):「他现在怎么样」,覆盖型、换就盖、不沉淀历史,鼓励跟剧情刷新。
  *    即时层之所以不违反「只记长期重要信息」铁律,正因它压根不进历史——和当前时间/地点同性质。
- * important=true 的「主要角色」:永远全量注入(跳过在场判定),界面/注入弱化档案、突出即时状态面板。
+ * important=true 的「主要角色」:单列并标明在场状态,界面/注入弱化档案、突出即时状态面板。
  */
 export interface MemNpc extends NpcAffinity {
   id: string;
@@ -208,12 +205,16 @@ export interface MemNpc extends NpcAffinity {
   outfit?: string;
   /** 当前状态/健康(即时层,覆盖型;受伤/疲惫/中毒等,无异常时空) */
   condition?: string;
-  /** 是否「主要角色」:剧情核心主演,永远全量注入,只追踪即时状态、不追档案 */
+  /** 是否「主要角色」:剧情核心主演,独立于在场状态 */
   important?: boolean;
   /** 是否随行(随主角移动);省略/false=定点(按 location 匹配),true=同伴,永远在场 */
   follow?: boolean;
   /** 定点时的所在地(故事内地名);follow≠true 时用于与当前地点匹配。空=所在不明(离场且去向未明) */
   location?: string;
+  /** 当场名单或明确离场的证据。仅重放和跨聊天继承使用。 */
+  scenePresence?: 'present' | 'absent';
+  /** 过期地点仅供追溯，不能据此判定重逢。 */
+  lastLocation?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -536,6 +537,10 @@ export interface NpcDelta extends NpcAffinity {
    * 清掉旧地点、不再视为在场;之后说明去向时再填新地点。
    */
   location?: string;
+  /** 当场名单或明确离场的证据。仅重放和跨聊天继承使用。 */
+  scenePresence?: 'present' | 'absent';
+  /** 过期地点仅供追溯，不能据此判定重逢。 */
+  lastLocation?: string;
 }
 
 /**
@@ -624,6 +629,8 @@ export interface SummaryDelta {
   locationPath?: string[];
   /** 局势卡更新:省略=不动;null=明确清空;对象=整卡覆盖 */
   sceneFocus?: SceneFocus | null;
+  /** 明确跳时或叙事中断，旧同场关系失效。 */
+  sceneReset?: boolean;
   /** 覆盖型:用户操控主角的当前客观档案变化 */
   protagonist?: ProtagonistDelta;
   /** 指令型:物品增删改 */
@@ -692,6 +699,8 @@ export interface StoredDelta {
   locationPath?: string[];
   /** 局势卡更新:省略=不动;null=明确清空;对象=整卡覆盖 */
   sceneFocus?: SceneFocus | null;
+  /** 明确跳时或叙事中断，旧同场关系失效。 */
+  sceneReset?: boolean;
   /** 覆盖型:用户操控主角的当前客观档案变化 */
   protagonist?: ProtagonistDelta;
   items?: {

@@ -243,7 +243,7 @@ const STATE_INPUT = `【主角】{{user}}  【角色】{{char}}
 - 现有物品：\n{{items_block}}
 - 近期物品变动（已结算）：\n{{itemlog_block}}
 - 已知地点：\n{{scenes_block}}
-- 已登场 NPC（在场标记为本楼前状态）：\n{{npcs_block}}
+- 已建档 NPC（★ 为核心主演，上次地点仅供追溯）：\n{{npcs_block}}
 - 未了结计划和悬念：\n{{plans_block}}
 - 近期已了结：\n{{resolved_plans_block}}
 {{knowledge_block}}{{vars_state_block}}
@@ -253,7 +253,7 @@ const STATE_INPUT = `【主角】{{user}}  【角色】{{char}}
 const STATE_KNOWLEDGE_RULES = '\n【了解清单规则】对照「角色对主角的了解」。knowledge.add 用 who（NPC 原名）、text（一件事，注明认定、怀疑、听说或主角自称）。只记该角色亲见、亲闻或被明确转告的主角姓名、身世、经历或秘密，按人查重；新证据改原条用 update（id k1 等、text），误记才 remove。彼此的知情范围以实际接触为准。';
 const STATE_VARS_RULES = '\n【变量规则】vars 是命令数组。依所给变化规则对本楼新事件结算一次；沿用点或方括号路径。set 用 path/value，add 用 path/delta（可负），assign 用父 path/key/value（追加数组可省 key），remove 用 path 或父 path/key。';
 
-export const STATE_OUTPUT_PROTOCOL = '【状态核查】先核对原文、数量和在场名单。直接输出一个状态 JSON 对象，无变化时输出 {}。';
+export const STATE_OUTPUT_PROTOCOL = '【状态核查】核对数量和楼末名单，确保随行、所在地和在场者一致。直接输出一个状态 JSON 对象，无变化时输出 {}。';
 
 /**
  * 批量摘要提示词:一次请求覆盖连续 K 个 AI 楼,输出 floors 数组(每元素对应一楼)。
@@ -492,14 +492,7 @@ export function fmtScenes(scenes: BuildArgs['scenes']): string {
     .join('\n');
 }
 
-/**
- * 已登场 NPC 名册:供 AI 复用命名、避免重复记录、判断更新/退场/状态演变。
- * 每条显示 名 + 性别 + 年龄(带记录时点,示意「已记过、勿重复」)+ ★主要 + [随行/所在地] + 身份
- * + 与主角关系 + 与其他角色的长期关系 + 当前即时状态(着装/状态)。
- * 性别在所有分档都发(包括不在场),防 AI 搞错性别;即时状态进名册是有意为之:
- * AI 要据此判断「是否该更新着装」「离场的主要角色该不该推演演变」。
- * 性格/外貌仍不进(够识别复用即可,省 token)。空则「(无)」。
- */
+/** 名册保留全部原名。相关人物附带覆盖更新所需的原档，其余只给身份和位置。 */
 export function fmtNpcs(npcs: BuildArgs['npcs']): string {
   return fmtNpcSummaryList(npcs);
 }

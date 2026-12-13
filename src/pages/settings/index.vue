@@ -1026,7 +1026,7 @@ function exportPublicApiDocument() {
           <span class="bbs-field-label">NPC 名册</span>
           <input v-model="apiSettings.injection.npcs" type="checkbox" class="bbs-checkbox" :disabled="apiSettings.summaryOnlyMode || !apiSettings.injection.scenes" />
         </label>
-        <p class="bbs-field-hint">在场角色全量、同区域从简、不在场仅名与身份;依赖场景信息。</p>
+        <p class="bbs-field-hint">在场角色发送完整档案，同区域从简。不在场和位置未知分列简档，主要角色单列并标明是否在场。</p>
 
         <label class="bbs-switch-row">
           <span class="bbs-field-label">角色好感估计</span>

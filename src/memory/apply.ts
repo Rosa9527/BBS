@@ -245,6 +245,10 @@ function cleanNpcDelta(raw: unknown, stored = false): NpcDelta | null {
     // 此前用 optText 会把空串洗成 undefined,导致 AI 无法清掉旧地点、离场后仍被判为在场。
     location: patchText(raw.location),
   };
+  if (stored) {
+    if (raw.scenePresence === 'present' || raw.scenePresence === 'absent') out.scenePresence = raw.scenePresence;
+    if (optText(raw.lastLocation)) out.lastLocation = optText(raw.lastLocation);
+  }
   // 伤情补丁只认旧存档(重放时 stored=true);新输出已改回全文覆盖,模型再给补丁也不收,
   // 免得原样入库后编号随前面楼层变动而错位。全文与补丁同给时以全文为准(补丁编号对应的是旧片段)。
   if (stored && conditionPatch && condition === undefined) out.conditionPatch = conditionPatch;
@@ -361,6 +365,7 @@ function cleanStoredDelta(raw: StoredDelta): StoredDelta {
   if (time) out.time = time;
   if (location) out.location = location;
   if (raw.locationPath !== undefined) out.locationPath = locationPath;
+  if (raw.sceneReset === true) out.sceneReset = true;
   const sceneFocus = cleanSceneFocus(raw.sceneFocus);
   if (sceneFocus !== undefined) out.sceneFocus = sceneFocus;
   const protagonist = cleanProtagonistDelta(raw.protagonist, true);
@@ -614,34 +619,44 @@ export function sceneRelation(pPath: string[], nPath: string[]): SceneRel {
   const p = pPath.length;
   const q = nPath.length;
   if (common === p && common === q) return 'same';       // 同一节点
+  if (!common) return 'far';
   if (common === q) return p - q === 1 ? 'near' : 'far';  // N 是 P 的祖先:仅上一级算近
   if (common === p) return 'near';                        // N 是 P 的后代:向下不封顶
   return p - common === 1 ? 'near' : 'far';               // 旁支:共享直接父才算近
 }
 
-/**
- * NPC 在场分档的**唯一权威**:注入端(inject.ts)与 NPC 页(pages/npcs)都调它,杜绝两套逻辑漂移
- * (NPC 页曾复刻旧逻辑、又没用 locationPath,把主角误定位到同名旁支节点、错判在场——正是本函数要根治的)。
- *  - 'present':随行,或所在地=主角当前节点(含解析并入当前节点的更细子地点)。
- *  - 'nearby' :抬头最多一级就与主角共处(上一级祖先 / 后代 / 旁支共享直接父)。
- *  - 'absent' :更上级祖先(街区/校区)或更远旁支。
- * 主角/NPC 任一落不到树节点时退回纯字符串双向包含(present/absent 两态)。
- */
+/** 只有能对应具体地点的定位才算同处。地名有歧义时不按建点顺序猜。 */
 export function classifyNpcPresence(
   npc: MemNpc,
   scenes: MemScene[],
   here: string,
   locationPath?: string[],
+  index?: SceneLocationIndex,
 ): NpcPresence {
-  if (npc.follow === true) return 'present';
-  // 主角当前节点:走权威 findCurrentSceneId(优先 locationPath 精确定位,再模糊兜底)
-  const cur = scenes.find(s => s.id === findCurrentSceneId(scenes, here, locationPath)) ?? null;
-  if (!cur) return sceneNameReachable(npc.location, here) ? 'present' : 'absent';
-  // NPC 所在地同样解析成节点后比路径
-  const n = scenes.find(s => s.id === findCurrentSceneId(scenes, npc.location ?? '')) ?? null;
-  if (!n) return sceneNameReachable(npc.location, here) ? 'present' : 'absent';
-  const rel = sceneRelation(cur.path, n.path);
-  return rel === 'same' ? 'present' : rel === 'near' ? 'nearby' : 'absent';
+  if (npc.follow) return 'present';
+  if (npc.scenePresence) return npc.scenePresence;
+  const loc = sceneLocationKey(npc.location);
+  const path = normScenePath(locationPath);
+  const current = sceneLocationKey(here || path.at(-1));
+  if (!loc || !current) return 'unknown';
+
+  const broad = (name: string) => /(?:国|省|州|市|城|县|区|镇|村|郡|大陆|在途|途中|路上)$/.test(name);
+  if (scenes.length) {
+    const idx = index ?? buildSceneLocationIndex(scenes);
+    const player = path.length ? path : idx.byId.get(resolveSceneLocationId(scenes, current, idx))?.path;
+    const other = idx.byId.get(resolveSceneLocationId(scenes, loc, idx));
+    if ((!other && idx.byName.has(loc)) || (!player && idx.byName.has(current))) return 'unknown';
+    if (player && other) {
+      const rel = sceneRelation(player, other.path);
+      if (rel !== 'same') return rel === 'near' ? 'nearby' : 'absent';
+      // “书房门外”也可能只解析到“书房”，不能用共同前缀推断同处。
+      const matches = (value: string) => player.some((_, i) => sceneLocationKey(player.slice(i).join('')) === value);
+      if (broad(other.name) || (current !== loc && !(matches(current) && matches(loc)))) return 'nearby';
+      return 'present';
+    }
+  }
+  if (current === loc) return broad(current) ? 'nearby' : 'present';
+  return sceneNameReachable(current, loc) ? 'nearby' : 'absent';
 }
 
 /** 包含式双向匹配(地名命名粗细不一时的兜底);空串不匹配。供 findCurrentSceneId 内部用。 */
@@ -755,31 +770,74 @@ function applyPlacement(it: { carried?: boolean; location?: string }, src: ItemD
   }
 }
 
-/**
- * 把 delta 里的随行/所在地信息施加到 NPC 上(仅在 delta 明确给了才覆盖,last-write-wins)。
- * follow=true 时清掉 location(随行 NPC 无固定所在地);follow=false 时保留/采用 location。
- * location 为空字符串时表示「所在不明」,只清掉旧地点让定点 NPC 不再判在场;
- * **绝不动 follow**——随行角色本就不需要 location,模型可能顺手写空串,
- * 是否离队只能由显式 follow 决定,否则会把随行同伴误判成离场(同时清空两样会大范围误伤)。
- * 与物品 applyPlacement 同构(carried↔follow)。
- */
-function applyNpcPlacement(n: { follow?: boolean; location?: string }, src: NpcDelta): void {
-  if (typeof src.follow === 'boolean') {
-    n.follow = src.follow;
-    if (src.follow) n.location = undefined; // 随行 → 无固定所在地
+/** 新的定点位置结束旧随行。随行者单独收到空地点时保留随行。 */
+function applyNpcPlacement(n: MemNpc, src: NpcDelta, previousPlace: string): void {
+  if (src.follow || src.location) {
+    n.follow = !!src.follow;
+    n.location = src.follow ? undefined : src.location;
+    n.scenePresence = undefined;
+    n.lastLocation = undefined;
+  } else if (!n.follow || src.follow === false) {
+    if (src.location === '' || (src.follow === false && n.follow)) {
+      forgetPlacement(n, previousPlace);
+      n.scenePresence = 'absent';
+    }
+    if (src.follow === false) n.follow = false;
   }
-  if (typeof src.location === 'string') {
-    const loc = src.location.trim();
-    if (loc) {
-      n.location = loc;
-      if (n.follow === undefined) n.follow = false; // 给了所在地即视为定点
-    } else {
-      // 空字符串=所在不明:清掉旧地点,避免继续判在场。
-      // 不改 follow:模型认为「随行就不必填 location」而顺手写空串时,
-      // 不能因此把随行同伴取消掉(要离队必须显式 follow:false)。
-      n.location = undefined;
+  // 跨聊天种子和手动改名保留原证据。
+  if (src.scenePresence) n.scenePresence = src.scenePresence;
+  if (src.lastLocation) n.lastLocation = src.lastLocation;
+}
+
+function forgetPlacement(n: MemNpc, previousPlace: string): void {
+  n.lastLocation = n.location || ((n.follow || n.scenePresence === 'present') && previousPlace) || n.lastLocation;
+  n.location = undefined;
+  n.follow = false;
+  n.scenePresence = undefined;
+}
+
+/** 到达时只延续随行。旧记录若恰好落在目的地，降为上次所在，等剧情确认重逢。 */
+export function moveNpcToScene(
+  n: MemNpc, scenes: MemScene[], here: string, path: string[] | undefined, index: SceneLocationIndex,
+): void {
+  if (n.follow) return;
+  n.scenePresence = undefined;
+  if (classifyNpcPresence(n, scenes, here, path, index) === 'present') forgetPlacement(n, '');
+}
+
+/** 只在重放时对账，保证局势卡、名册、注入和后续整理看到同一批人。 */
+function reconcileParticipants(mem: BaibaiMemory, d: StoredDelta, moved: boolean, previousPlace: string): void {
+  const { sceneFocus: focus, location, locationPath } = mem.state;
+  if (!moved && (!focus || (!d.sceneFocus && !d.npcs))) return;
+  const placements = new Set<string>();
+  for (const change of [...(d.npcs?.add ?? []), ...(d.npcs?.update ?? [])]) {
+    if (change.location !== undefined || change.follow !== undefined || change.scenePresence) placements.add(npcId(change.name));
+  }
+  const names = new Map(focus?.participants.map(name => [npcId(name), name]));
+  for (const name of d.npcs?.remove ?? []) names.delete(npcId(name));
+  const freshList = !!d.sceneFocus?.participants.length;
+  const index = buildSceneLocationIndex(mem.scenes);
+  for (const n of mem.npcs) {
+    const placed = placements.has(n.id);
+    const listed = names.has(n.id);
+    const presence = () => classifyNpcPresence(n, mem.scenes, location, locationPath, index);
+    if (!placed && moved) moveNpcToScene(n, mem.scenes, location, locationPath, index);
+    const samePlace = !!location && sceneLocationKey(n.location) === sceneLocationKey(location);
+    if (freshList && listed && !n.follow && (!placed || samePlace || (!n.location && !n.scenePresence))) {
+      // 新名单能补足初遇时漏报的位置，但不能推翻同楼明确写出的离场或异地定位。
+      n.scenePresence = 'present';
+      n.location = location || undefined;
+      n.lastLocation = undefined;
+    } else if (freshList && !listed && !placed && presence() === 'present') {
+      forgetPlacement(n, previousPlace);
+      n.scenePresence = 'absent';
+    }
+    if (focus) {
+      if (presence() === 'present') names.set(n.id, n.name);
+      else names.delete(n.id);
     }
   }
+  if (focus) focus.participants = [...names.values()];
 }
 
 /**
@@ -1203,6 +1261,11 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
   };
   d = cleanStoredDelta(d);
 
+  const previousPlace = mem.state.location;
+  const previousPath = mem.state.locationPath;
+  if (d.sceneReset) {
+    for (const n of mem.npcs) forgetPlacement(n, previousPlace);
+  }
   // 覆盖型:空串忽略
   if (typeof d.time === 'string' && d.time.trim()) mem.state.time = d.time.trim();
   if (typeof d.location === 'string' && d.location.trim()) {
@@ -1217,10 +1280,18 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
   }
   if (d.protagonist) applyProtagonistState(mem.protagonist, d.protagonist, logTime || mem.state.time);
 
-  // 局势卡:undefined=不动;null=清空;对象=整卡覆盖,并盖上本叶子的故事内时间
+  const moved = norm(previousPlace) !== norm(mem.state.location)
+    || !!(previousPath && mem.state.locationPath && sceneId(previousPath) !== sceneId(mem.state.locationPath));
+  if (moved || d.sceneReset) mem.state.sceneFocus = null;
+  // 同场未更新时延续。换场不能沿用上个场景的局面和名单。
   if (d.sceneFocus !== undefined) {
+    const previousNames = mem.state.sceneFocus?.participants ?? [];
     mem.state.sceneFocus = d.sceneFocus
-      ? { ...d.sceneFocus, updatedTime: logTime || mem.state.time || undefined }
+      ? {
+          ...d.sceneFocus,
+          participants: d.sceneFocus.participants.length ? d.sceneFocus.participants : previousNames,
+          updatedTime: logTime || mem.state.time || undefined,
+        }
       : null;
   }
 
@@ -1325,7 +1396,7 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
         if (add.personality && !ex.personality) ex.personality = add.personality.trim();
         applyNpcAffinity(ex, add, true);
         applyNpcState(ex, add);
-        applyNpcPlacement(ex, add);
+        applyNpcPlacement(ex, add, previousPlace);
         ex.updatedAt = t;
       } else {
         const npc: BaibaiMemory['npcs'][number] = {
@@ -1343,7 +1414,7 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
         applyNpcAffinity(npc, add);
         applyAge(npc, add, npcTime);
         applyNpcState(npc, add);
-        applyNpcPlacement(npc, add);
+        applyNpcPlacement(npc, add, previousPlace);
         mem.npcs.push(npc);
       }
     }
@@ -1374,7 +1445,7 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
       applyAge(n, upd, npcTime); // 年龄覆盖 + 锚点自动刷新(过生日/纠正);空串同样清除
       applyNpcAffinity(n, upd); // 两侧独立覆盖,不做累加或自动联动
       applyNpcState(n, upd); // 即时层(着装/状态/重要性)覆盖刷新
-      applyNpcPlacement(n, upd); // 随行/所在地变更(NPC 移动)
+      applyNpcPlacement(n, upd, previousPlace); // 随行/所在地变更(NPC 移动)
       n.updatedAt = t;
     }
     for (const name of d.npcs.remove ?? []) {
@@ -1383,6 +1454,8 @@ function applyStoredDeltaTo(mem: BaibaiMemory, d: StoredDelta, leaf: { id: strin
       if (idx >= 0) mem.npcs.splice(idx, 1);
     }
   }
+
+  reconcileParticipants(mem, d, moved, previousPlace);
 
   // 计划 / 悬念
   if (d.plans) {
@@ -1615,6 +1688,7 @@ export function finalizeDelta(
     const lp = cleanPath(delta.locationPath);
     if (lp.length || (location && Array.isArray(delta.locationPath))) out.locationPath = lp;
   }
+  if (delta.sceneReset === true) out.sceneReset = true;
   const sceneFocus = cleanSceneFocus(delta.sceneFocus);
   if (sceneFocus !== undefined) out.sceneFocus = sceneFocus;
   const protagonist = cleanProtagonistDelta(delta.protagonist);
@@ -2056,8 +2130,12 @@ export function editNpc(
   // 位置 / 即时层:patch 明确给了用 patch 的;否则从旧 NPC 继承(改名不丢所在地/随行/状态/重要性)。
   // location 保留空字符串(用户清空输入=所在不明),不能像旧逻辑那样被洗成 undefined 而清不掉。
   const prev = memory.npcs.find(n => n.id === npcId(oldName));
-  const follow = patch.follow !== undefined ? patch.follow : prev?.follow;
-  const location = patch.location !== undefined ? patch.location.trim() : (prev?.location ?? '');
+  const location = patch.location?.trim() ?? prev?.location;
+  const follow = patch.follow ?? (patch.location?.trim() ? false : prev?.follow);
+  const moved = !!follow !== !!prev?.follow || (location || '') !== (prev?.location || '');
+  const placement = moved ? { follow, location } : norm(newName) !== norm(oldName)
+    ? { follow, location: location || undefined, scenePresence: prev?.scenePresence, lastLocation: prev?.lastLocation }
+    : {};
   // 即时层(outfit/condition)是覆盖型快照:空字符串=明确清空,与 AI 端的 patchText 语义一致。
   // 旧逻辑把空串洗成 undefined,重放时 applyNpcState 只认 string,于是「清空状态/脱下着装」永远不生效。
   const outfit = patch.outfit !== undefined ? patch.outfit.trim() : prev?.outfit;
@@ -2073,7 +2151,7 @@ export function editNpc(
   const affinity: NpcAffinity = {};
   if (prev && norm(newName) !== norm(oldName)) applyNpcAffinity(affinity, prev);
   applyNpcAffinity(affinity, patch);
-  const fields = { gender, age, ageTime, relation, ties, title, desc, personality, outfit, condition, important, follow, location, ...affinity };
+  const fields = { gender, age, ageTime, relation, ties, title, desc, personality, outfit, condition, important, ...placement, ...affinity };
   if (norm(newName) !== norm(oldName)) {
     return appendOpToLatestLeaf({
       npcs: { remove: [oldName], add: [{ name: newName, ...fields }] },
