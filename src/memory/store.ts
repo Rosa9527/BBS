@@ -1,7 +1,8 @@
 import { apiSettings, currentCharKey } from '@/api/settings';
+import { toast } from '@/st/toast';
 import { getContext, type STMessage } from '@/st/context';
 import { reactive } from 'vue';
-import { deriveMemory, getLeaf, leafValid } from './apply';
+import { deriveMemory, getLeaf, leafValid, storySummaryValid } from './apply';
 import { isAiFloor, pendingAiFloors } from './engine';
 import { latestStoryTime } from './timeTag';
 import type { BaibaiMemory, LeafExtra, MemSummary, StoredDelta, VarTemplate, VarTier } from './types';
@@ -87,7 +88,7 @@ export function recomputeDerived(): void {
       if (!leaf) continue;
       const valid = leafValid(m);
       if (valid) hasLeaf = true;
-      if (leaf.summaryReady === false) continue;
+      if (leaf.summaryReady === false || (valid && !storySummaryValid(m))) continue;
       leaves.push({
         id: leaf.id,
         text: scalarText(leaf.text),
@@ -141,6 +142,8 @@ export function flushLeavesNow(): void {
 export function saveMemory() {
   const ctx = getContext();
   if (!ctx?.chatMetadata) return;
+  const previous = ctx.chatMetadata[MEMORY_KEY];
+  if (previous && typeof previous === 'object' && migrating.has(previous)) return;
   const snapshot: { version: number; summaries: MemSummary[]; varsTemplate: VarTemplate } = {
     version: MEMORY_VERSION,
     summaries: JSON.parse(JSON.stringify(memory.summaries)),
@@ -155,7 +158,7 @@ export function saveMemory() {
 /**
  * v2(叶子在森林、带 coveredIndices+delta)→ v3(叶子搬到消息 extra)。
  * 需 chat 上下文;无 chat 时返回 null(延后,下次 CHAT_CHANGED 重跑)。
- * 搬不动的叶子(索引越界/消息已删)其 delta 合并进一条兜底叶子挂到最后 AI 楼,保结构化 1:1。
+ * 无法定位的叶子随最后一条有效消息保存，分条重放以保留原 id 和操作顺序。
  */
 function migrateV2toV3(raw: Record<string, unknown>, chat: STMessage[] | null): BaibaiMemory | null {
   if (!chat || chat.length === 0) return null; // 延后
@@ -164,11 +167,21 @@ function migrateV2toV3(raw: Record<string, unknown>, chat: STMessage[] | null): 
   out.version = MEMORY_VERSION;
   const oldSums = (Array.isArray(raw.summaries) ? raw.summaries : []) as Array<Record<string, unknown>>;
 
-  const orphanDeltas: StoredDelta[] = [];
+  const recovered: NonNullable<LeafExtra['recovered']> = [];
+  // 上一次可能已保存消息，却还没来得及更新 metadata。重试不能重复结算。
+  const saved = new Set<string>();
+  for (const message of chat) {
+    const leaf = getLeaf(message);
+    if (!leaf) continue;
+    saved.add(leaf.id);
+    for (const entry of leaf.recovered ?? []) saved.add(entry.id);
+  }
 
   // 1) 旧叶子(level0)→ 搬到对应 AI 楼的 extra(保留原 id)
-  for (const s of oldSums) {
+  for (const [index, s] of oldSums.entries()) {
     if ((typeof s.level === 'number' ? s.level : 0) !== 0) continue;
+    const id = scalarText(s.id) || `leaf_migrate_${index}`;
+    if (saved.has(id)) continue;
     const cov = (Array.isArray(s.coveredIndices) ? s.coveredIndices : []) as number[];
     const delta = (s.delta ?? {}) as StoredDelta;
 
@@ -188,44 +201,32 @@ function migrateV2toV3(raw: Record<string, unknown>, chat: STMessage[] | null): 
         }
       }
     }
+    const entry = {
+      id, delta,
+      text: String(s.text ?? ''),
+      timeLabel: optText(s.timeLabel),
+      createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
+    };
     if (target < 0 || !chat[target] || chat[target].extra?.bbs_leaf) {
-      orphanDeltas.push(delta); // 搬不动/目标已占用 → 兜底
+      recovered.push(entry);
       continue;
     }
-    const leaf: LeafExtra = {
-      id: String(s.id),
-      text: String(s.text ?? ''),
-      delta,
-      timeLabel: s.timeLabel as string | undefined,
-      createdAt: typeof s.createdAt === 'number' ? s.createdAt : Date.now(),
-      v: 1,
-    };
-    chat[target].extra = { ...(chat[target].extra ?? {}), bbs_leaf: leaf };
+    const message = chat[target];
+    message.extra = { ...message.extra, bbs_leaf: { ...entry, swipe: message.swipe_id ?? 0, v: 1 } };
   }
 
-  // 1b) 兜底叶子:把搬不动的 delta 合并挂到最后一条 AI 楼
-  if (orphanDeltas.length) {
-    let last = -1;
-    for (let i = chat.length - 1; i >= 0; i--) {
-      if (isAiFloor(chat[i])) {
-        last = i;
-        break;
-      }
-    }
-    if (last >= 0 && !chat[last].extra?.bbs_leaf) {
-      const merged: StoredDelta = {};
-      for (const d of orphanDeltas) mergeStoredDelta(merged, d);
-      chat[last].extra = {
-        ...(chat[last].extra ?? {}),
-        bbs_leaf: {
-          id: `leaf_migrate_${Date.now().toString(36)}`,
-          text: '(迁移:历史结构化状态)',
-          delta: merged,
-          createdAt: Date.now(),
-          v: 1,
-        },
-      };
-    }
+  if (recovered.length) {
+    const available = (m: STMessage) => !!m && !m.extra?.bbs_omit && (!getLeaf(m) || leafValid(m));
+    const anchor = chat.findLast(m => isAiFloor(m) && available(m)) ?? chat.findLast(available);
+    if (!anchor) return null;
+    // 空楼仅承载结构化记录，不能让它变成有摘要的楼而隐藏原文。
+    const leaf: LeafExtra = getLeaf(anchor) ?? {
+      id: `leaf_migrate_${Date.now().toString(36)}`, text: '', delta: {}, summaryReady: false,
+      createdAt: Date.now(), swipe: anchor.swipe_id ?? 0, v: 1,
+    };
+    anchor.extra = { ...anchor.extra, bbs_leaf: {
+      ...leaf, recovered: [...(leaf.recovered ?? []), ...recovered], stateReady: true,
+    } };
   }
 
   // 2) 压缩节点(level≥1)原样保留进森林
@@ -242,34 +243,6 @@ function migrateV2toV3(raw: Record<string, unknown>, chat: STMessage[] | null): 
     });
   }
   return out;
-}
-
-/** 迁移辅助:把 delta b 合并进 a(用于兜底叶子,简单拼接 add/op 数组,resolve 用稳定 id) */
-function mergeStoredDelta(a: StoredDelta, b: StoredDelta): void {
-  if (b.time) a.time = b.time;
-  if (b.location) a.location = b.location;
-  if (b.protagonist) a.protagonist = { ...(a.protagonist ?? {}), ...b.protagonist };
-  if (b.items) {
-    const ai = (a.items ??= {});
-    if (b.items.add?.length) (ai.add ??= []).push(...b.items.add);
-    if (b.items.update?.length) (ai.update ??= []).push(...b.items.update);
-    if (b.items.remove?.length) (ai.remove ??= []).push(...b.items.remove);
-  }
-  if (b.scenes) {
-    const as = (a.scenes ??= {});
-    if (b.scenes.add?.length) (as.add ??= []).push(...b.scenes.add);
-    if (b.scenes.update?.length) (as.update ??= []).push(...b.scenes.update);
-    if (b.scenes.reparent?.length) (as.reparent ??= []).push(...b.scenes.reparent);
-    if (b.scenes.remove?.length) (as.remove ??= []).push(...b.scenes.remove);
-    if (b.scenes.ops?.length) (as.ops ??= []).push(...b.scenes.ops);
-  }
-  if (b.plans) {
-    const ap = (a.plans ??= {});
-    if (b.plans.add?.length) (ap.add ??= []).push(...b.plans.add);
-    if (b.plans.resolve?.length) (ap.resolve ??= []).push(...b.plans.resolve);
-    if (b.plans.remove?.length) (ap.remove ??= []).push(...b.plans.remove);
-    if (b.plans.reopen?.length) (ap.reopen ??= []).push(...b.plans.reopen);
-  }
 }
 
 /* ============ 载入 / 保存 ============ */
@@ -313,8 +286,11 @@ function loadVarTemplates(rawChatTemplate: unknown): Record<VarTier, VarTemplate
   };
 }
 
+// 升级前保留旧版元数据。消息保存失败时，下次载入仍能从原数据重试。
+const migrating = new WeakSet<object>();
+
 /** 从当前聊天载入森林 + 三层变量模板 + 重算派生(必要时迁移) */
-export function loadMemory() {
+export async function loadMemory() {
   const ctx = getContext();
   const meta = ctx?.chatMetadata as Record<string, unknown> | undefined;
   const raw = meta?.[MEMORY_KEY] as Record<string, unknown> | undefined;
@@ -327,12 +303,25 @@ export function loadMemory() {
     if (version >= MEMORY_VERSION) {
       assignForest(memory, (Array.isArray(raw.summaries) ? raw.summaries : []) as MemSummary[], varTemplates);
     } else {
+      migrating.add(raw);
       const migrated = migrateV2toV3(raw, chat);
-      if (migrated) {
+      if (migrated && ctx && meta) {
         assignForest(memory, migrated.summaries, varTemplates);
-        // 先把叶子落盘(saveChat)成功,再升 version 写 metadata,保证可重入
-        flushLeavesNow();
+        recomputeDerived();
+        const chatId = ctx.getCurrentChatId?.();
+        try {
+          await ctx.saveChat();
+        } catch (error) {
+          console.warn('[柏宝库] 旧版记忆迁移保存失败', error);
+          toast('记忆迁移未保存，已保留旧数据。请重新加载聊天重试。', 'warning');
+          return;
+        }
+        const current = getContext();
+        if (current?.chat !== chat || current.chatMetadata !== meta ||
+            current.getCurrentChatId?.() !== chatId || meta[MEMORY_KEY] !== raw) return;
+        migrating.delete(raw);
         saveMemory();
+        return;
       } else {
         // 延后迁移:暂用旧森林里的压缩节点(level≥1),叶子等下次 chat 就绪再搬
         const comps = (Array.isArray(raw.summaries) ? raw.summaries : []).filter(
@@ -378,8 +367,8 @@ export function bindChatLifecycle() {
   if (!ctx?.eventSource || !ctx?.eventTypes) return;
   ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, () => {
     flushLeavesNow();
-    loadMemory();
+    void loadMemory();
   });
   // 首次载入
-  loadMemory();
+  void loadMemory();
 }

@@ -786,7 +786,7 @@ const groups = computed(() => [
                   <textarea :ref="setFocus" v-model="edit.text" class="bbs-input bbs-fp-textarea" rows="3" @input="onTextInput"></textarea>
                   <div class="bbs-fp-editrow-actions">
                     <button class="bbs-btn" type="button" @click="cancelEdit">取消</button>
-                    <button class="bbs-btn bbs-btn-primary" type="button" @click="saveText">保存</button>
+                    <button class="bbs-btn bbs-btn-primary" type="button" :disabled="!edit.text.trim()" @click="saveText">保存</button>
                   </div>
                 </div>
               </template>

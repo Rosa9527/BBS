@@ -310,6 +310,8 @@ export interface LeafExtra {
   stateReady?: boolean;
   /** 用户触发的文本精简。保留原始记录，重放时仅替换仍与原文一致的字段。 */
   recordTextEdits?: RecordTextEdit[];
+  /** v2 中原楼层已不存在或被占用的记录，保留独立 id 以便计划和了解引用继续生效。 */
+  recovered?: Pick<LeafExtra, 'id' | 'text' | 'delta' | 'timeLabel' | 'createdAt'>[];
   /** 结构化增量 */
   delta: StoredDelta;
   /** 故事内起始时间(来自正文 <bbs_start> 标签;无标签时由 AI 补) */

@@ -1,6 +1,6 @@
 {
   "name": "st-baibai-book",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,6 +15,7 @@
     "watch": "vite build --watch --mode development"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
     "@vitejs/plugin-vue": "^6.0.7",
     "typescript": "^5.7.0",
     "vite": "^7.3.3",

@@ -687,7 +687,8 @@ export function planContentById(planIdStr: string): string {
   if (!chat) return '';
   for (let i = 0; i < chat.length; i++) {
     const lf = getLeaf(chat[i]);
-    if (lf?.id === leafId) return scalarText(lf.delta?.plans?.add?.[addIdx]?.content);
+    const source = lf?.id === leafId ? lf : lf?.recovered?.find(entry => entry.id === leafId);
+    if (source) return scalarText(source.delta?.plans?.add?.[addIdx]?.content);
   }
   return '';
 }
@@ -718,7 +719,8 @@ export function leafValid(m: STMessage | undefined): boolean {
 }
 
 export function storySummaryValid(m: STMessage | undefined): boolean {
-  return leafValid(m) && getLeaf(m)?.summaryReady !== false;
+  const leaf = getLeaf(m);
+  return leafValid(m) && leaf?.summaryReady !== false && !!scalarText(leaf?.text);
 }
 
 export function floorStateValid(m: STMessage | undefined): boolean {
@@ -1462,6 +1464,9 @@ export function deriveMemory(
     // 日志用「故事内时间」:结束时间优先(本段最后时刻),缺则起始,再缺旧 timeLabel,最后空串
     const time = optText(leaf.timeEnd) || optText(leaf.timeStart) || optText(leaf.timeLabel) || '';
     applyStoredDeltaTo(mem, leaf.delta, { id: leaf.id, createdAt: leaf.createdAt, time });
+    for (const entry of leaf.recovered ?? []) {
+      applyStoredDeltaTo(mem, entry.delta, { id: entry.id, createdAt: entry.createdAt, time: optText(entry.timeLabel) ?? '' });
+    }
     if (Array.isArray(leaf.recordTextEdits)) applyRecordTextEdits(mem, leaf.recordTextEdits);
   }
   // 只留最近若干条变动(注入/喂模型够用即可,省 token)
@@ -1742,7 +1747,7 @@ export function addSummary(
 export function latestLeaf(): { index: number; leaf: LeafExtra } | null {
   const chat = getContext()?.chat ?? [];
   for (let i = chat.length - 1; i >= 0; i--) {
-    if (leafValid(chat[i])) return { index: i, leaf: getLeaf(chat[i])! };
+    if (!chat[i]?.extra?.bbs_omit && leafValid(chat[i])) return { index: i, leaf: getLeaf(chat[i])! };
   }
   return null;
 }
@@ -2197,9 +2202,9 @@ export function deleteLeafAt(index: number): boolean {
 export function editLeafAt(index: number, text: string, timeStart: string, timeEnd: string): boolean {
   const chat = getContext()?.chat;
   const leaf = getLeaf(chat?.[index]);
-  if (!chat || !leaf) return false;
+  if (!chat || !leaf || !text.trim()) return false;
   leaf.text = text.trim();
-  if (leaf.text) leaf.summaryReady = true;
+  leaf.summaryReady = true;
   const s = timeStart.trim();
   const e = timeEnd.trim();
   leaf.timeStart = s || undefined;
@@ -2230,7 +2235,8 @@ export function editLeafFull(
 ): boolean {
   const chat = getContext()?.chat;
   const leaf = getLeaf(chat?.[index]);
-  if (!chat || !leaf) return false;
+  // 只有状态、尚未生成摘要的楼层仍需允许编辑状态。
+  if (!chat || !leaf || (!patch.text.trim() && scalarText(leaf.text))) return false;
   leaf.text = patch.text.trim();
   if (leaf.text) leaf.summaryReady = true;
   const s = patch.timeStart.trim();
@@ -2291,14 +2297,15 @@ export function editPlan(
   let index = -1;
   for (let i = 0; i < chat.length; i++) {
     const lf = getLeaf(chat[i]);
-    if (lf && lf.id === leafId && leafValid(chat[i])) {
+    if (lf && (lf.id === leafId || lf.recovered?.some(entry => entry.id === leafId)) && leafValid(chat[i])) {
       index = i;
       break;
     }
   }
   if (index < 0) return false;
   const leaf = getLeaf(chat[index])!;
-  const add = leaf.delta?.plans?.add?.[addIdx];
+  const source = leaf.id === leafId ? leaf : leaf.recovered?.find(entry => entry.id === leafId);
+  const add = source?.delta?.plans?.add?.[addIdx];
   if (!add) return false;
 
   if (typeof patch.content === 'string') add.content = patch.content.trim();
@@ -2323,7 +2330,7 @@ export function editPlan(
  */
 export function editSummary(id: string, text: string): boolean {
   const comp = memory.summaries.find(s => s.id === id);
-  if (!comp) return false;
+  if (!comp || !text.trim()) return false;
   comp.text = text.trim();
   saveMemory();
   return true;

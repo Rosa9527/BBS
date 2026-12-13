@@ -65,13 +65,18 @@ function sourceLabel(hit: VecHit, selfScope: string | null): string {
   return '旧档';
 }
 
-/** 当前保留窗口内、已发全文的叶子 id(召回要排除它们,避免与全文重复)。 */
-function windowLeafIds(chat: STMessage[]): string[] {
+/** 已发全文的叶子和番外均不参与召回。 */
+function excludedLeafIds(chat: STMessage[]): string[] {
   const keepStart = resolveKeepStart(chat);
   const ids: string[] = [];
-  for (let i = keepStart; i < chat.length; i++) {
-    if (chat[i]?.extra?.bbs_omit) continue;
-    if (storySummaryValid(chat[i])) ids.push(getLeaf(chat[i])!.id);
+  for (let i = 0; i < chat.length; i++) {
+    // 番外可能仍存在于旧档快照或尚未完成对账的索引中。
+    if (chat[i]?.extra?.bbs_omit) {
+      const leaf = getLeaf(chat[i]);
+      if (leaf) ids.push(leaf.id);
+    } else if (i >= keepStart && storySummaryValid(chat[i])) {
+      ids.push(getLeaf(chat[i])!.id);
+    }
   }
   return ids;
 }
@@ -190,10 +195,11 @@ function buildRecallCacheKey(chat: STMessage[], cfg: typeof apiSettings.vector.r
     }
   }
 
-  return `${chatId}|${userIdx}|${fnv1a(userText)}|${fnv1a(aiText)}|${recallParamFingerprint(cfg)}`;
+  return `${currentVectorDb()}|${chatId}|${userIdx}|${fnv1a(userText)}|${fnv1a(aiText)}|${recallParamFingerprint(cfg)}`;
 }
 
-let recalling = false;
+// 切换聊天或变更番外标记会作废当前任务，迟到的成功和失败都不能再改提示槽。
+let activeRecall: { chat: STMessage[]; chatId: string; database: string } | null = null;
 
 /** 召回是否在当前聊天生效。 */
 function recallActiveHere(): boolean {
@@ -210,6 +216,7 @@ export function shouldRecallForType(type: string | undefined): boolean {
 
 /** 清空召回注入槽(降级/未命中/切聊天时)。 */
 export function clearRecallInjection(): void {
+  activeRecall = null;
   getContext()?.setExtensionPrompt?.(RECALL_INJECT_KEY, '', IN_CHAT, recallInjectionDepth(), false, ROLE_SYSTEM, null);
 }
 
@@ -222,14 +229,16 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
     clearRecallInjection();
     return;
   }
-  if (recalling) return;
   const database = currentVectorDb();
-  if (!database) return;
+  const chatId = currentChatId();
+  if (!database || !chatId) return;
 
   const ctx = getContext();
   const chat = ctx?.chat ?? [];
   const fn = ctx?.setExtensionPrompt;
   if (typeof fn !== 'function' || !chat.length) return;
+  if (activeRecall?.chat === chat && activeRecall.chatId === chatId && activeRecall.database === database) return;
+  activeRecall = null;
 
   // 楼层还少 / 全在窗口内且无旧档:本回合无召回价值,跳过整条管线(清空注入槽,避免残留上次召回)。
   if (!recallWorthRunning(chat)) {
@@ -251,7 +260,11 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
     return;
   }
 
-  recalling = true;
+  const run = { chat, chatId, database };
+  activeRecall = run;
+  const isCurrent = () => activeRecall === run && getContext()?.chat === chat
+    && currentChatId() === chatId && currentVectorDb() === database && recallActiveHere();
+
   try {
     // 开一次新调试快照(进入有效召回路径才记录,避免「功能未启用」时反复清空上次结果)
     resetRecallDebug();
@@ -259,10 +272,18 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
     // 召回前先补齐窗口外缺失的向量索引(载入老聊天/向量后开 → 旧叶子可能从未索引),
     // 否则这些旧剧情会直接漏召回。只阻塞窗口外,窗口内交给防抖增量。
     await ensureRecallIndex(signal);
+    if (!isCurrent()) return;
 
     // 1) 查询重写(强制启用,无降级):得多条 query 向量 + rerank 用的 query 文本。
     // 重写失败/无 query 会抛错 → 落到外层 catch,清空注入槽、结束本次召回。
-    const { queryVectors, rerankQuery } = await resolveQueryVectors(signal);
+    const { intent, queries } = await rewriteQuery(signal);
+    if (!isCurrent()) return;
+    setRecallRewrite(intent, queries);
+    if (!queries.length) throw new Error('查询重写未产出任何 query');
+    const vectors = await embedTexts(queries, signal);
+    if (!isCurrent()) return;
+    const queryVectors = vectors.map(encodeFloat32Base64);
+    const rerankQuery = intent || queries[0];
     if (!queryVectors.length) {
       setRecallStatus('未召回:查询重写未产出 query');
       clearRecallInjection();
@@ -270,12 +291,15 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
     }
 
     // 2) 后端检索:多路在范围内纯按 embedding 得分取前 rerankCandidates(后端 max 融合,不套阈值),排除窗口内叶子
-    const exclude = windowLeafIds(chat);
+    const exclude = excludedLeafIds(chat);
     const selfScope = currentChatScope();
-    const { results } = await vecSearch(database, scopes, queryVectors, {
+    const { results: hits } = await vecSearch(database, scopes, queryVectors, {
       topK: Math.max(1, cfg.rerankCandidates),
       excludeLeafIds: exclude,
     });
+    if (!isCurrent()) return;
+    const excluded = new Set(exclude);
+    const results = hits.filter(hit => !excluded.has(hit.leafId));
     setRecallEmbedding(
       results.map(h => ({
         leafId: h.leafId,
@@ -294,6 +318,7 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
 
     // 3) rerank(用 INTENT/重写 query;渠道未配 → 降级:用 embedding 序,score 复用 similarity)
     const ranked = await rerankCandidates(rerankQuery, results, signal);
+    if (!isCurrent()) return;
 
     // 4) 分档 + 上限(now = 故事内最新时间,作相对时间参照点,对齐历史摘要注入)
     const now = latestStoryTime(chat);
@@ -305,11 +330,12 @@ export async function runVectorRecall(signal?: AbortSignal): Promise<void> {
     // 实算成功才落缓存(失败/降级路径不缓存,下次重试)。存调试快照供命中时还原面板。
     if (cacheKey) saveRecallCache({ key: cacheKey, text, debug: snapshotRecallDebug() });
   } catch (e) {
+    if (!isCurrent()) return;
     console.warn('[柏宝库向量] 召回失败(降级为不召回):', e);
     setRecallStatus(`失败:${e instanceof Error ? e.message : String(e)}`);
     clearRecallInjection();
   } finally {
-    recalling = false;
+    if (activeRecall === run) activeRecall = null;
   }
 }
 
@@ -335,23 +361,6 @@ function recordRerankDebug(
     });
   }
   setRecallRerank(hits);
-}
-
-/**
- * 解析检索用的多条 query 向量 + rerank 用的 query 文本。
- * 查询重写**强制启用、无降级**:rewrite 得 INTENT + 多条 Q,各自 embed;rerank query 用 INTENT(无则首条 Q)。
- * 重写失败 / 无 query → 直接抛错,由 runVectorRecall 结束本次召回(不再降级为单 query)。
- */
-async function resolveQueryVectors(
-  signal?: AbortSignal,
-): Promise<{ queryVectors: string[]; rerankQuery: string }> {
-  const { intent, queries } = await rewriteQuery(signal);
-  setRecallRewrite(intent, queries);
-  if (!queries.length) throw new Error('查询重写未产出任何 query');
-  // 检索向量:多条 Q(INTENT 偏长偏全文,留给 rerank,不进检索向量以免稀释)
-  const vecs = await embedTexts(queries, signal);
-  const queryVectors = vecs.map(v => encodeFloat32Base64(v));
-  return { queryVectors, rerankQuery: intent || queries[0] };
 }
 
 interface RankedHit extends VecHit {

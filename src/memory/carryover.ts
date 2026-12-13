@@ -44,23 +44,6 @@ function cloneJsonRecord(value: Record<string, JsonValue>): Record<string, JsonV
   return JSON.parse(JSON.stringify(value)) as Record<string, JsonValue>;
 }
 
-function sortJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJson);
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      const v = (value as Record<string, unknown>)[key];
-      if (v !== undefined) out[key] = sortJson(v);
-    }
-    return out;
-  }
-  return value;
-}
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return JSON.stringify(sortJson(a)) === JSON.stringify(sortJson(b));
-}
-
 function deltaHasData(delta: StoredDelta): boolean {
   return !!(
     delta.time ||
@@ -164,8 +147,8 @@ function encodeStateAsDelta(state: ReturnType<typeof deriveMemory>): StoredDelta
       })),
     };
   }
-  const initialVars = deriveMemory(null).vars;
-  if (!sameJson(state.vars, initialVars)) {
+  // 新聊天没有旧聊天的局部模板。窗口前的值即使等于旧模板，也必须作为重放起点带走。
+  if (Object.keys(state.vars).length || Object.keys(deriveMemory(null).vars).length) {
     delta.varOps = [{ op: 'set', path: '', value: cloneJsonRecord(state.vars) }];
   }
   return delta;

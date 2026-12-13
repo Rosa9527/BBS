@@ -26,6 +26,7 @@ const resetViewStates = () => {
   searchQuery.value = '';
   searchOpen.value = false;
   closeImportHistory();
+  cancelEdit();
   exitSelectMode();
 };
 let offChatChanged: (() => void) | null = null;
@@ -1403,7 +1404,7 @@ provide(SUMMARY_CTX, {
         </label>
         <footer class="bbs-modal-foot">
           <button class="bbs-btn" type="button" @click="cancelEdit">取消</button>
-          <button class="bbs-btn bbs-btn-primary" type="button" @click="saveEdit">保存</button>
+          <button class="bbs-btn bbs-btn-primary" type="button" :disabled="!editing.text.trim()" @click="saveEdit">保存</button>
         </footer>
       </div>
     </ModalMask>
